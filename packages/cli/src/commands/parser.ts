@@ -327,8 +327,8 @@ function parseConfigArgs(args: string[], separatorIndex?: number): { args: strin
  * Single source of truth for command syntax. Both help output and argument
  * validation derive from the same specification so they cannot drift apart.
  */
-function parseLegacyCommand(argv: string[]): ParsedCommand {
-  const { args: stripped, quiet, verbose, noInput } = flagContext(argv);
+function parseLegacyCommand(argv: string[], separatorIndex?: number): ParsedCommand {
+  const { args: stripped, quiet, verbose, noInput } = flagContext(argv, separatorIndex);
   const base: ParsedCommand = {
     name: 'help', args: [], json: false, timing: false, quiet, verbose, noInput, includeStatus: false,
     output: 'table', debug: false, noColor: false, interactive: false, offline: false, noTelemetry: false, preview: false,
@@ -337,117 +337,143 @@ function parseLegacyCommand(argv: string[]): ParsedCommand {
   if (stripped.length === 0) return { ...base, helpBrief: true };
 
   const [command, ...rest] = stripped;
+  const restSeparator = separatorIndex === undefined ? undefined : Math.max(0, separatorIndex - 1);
+  const leading = restSeparator === undefined ? rest : rest.slice(0, restSeparator);
   if (command === '-h') return { ...base, name: 'help', helpBrief: true };
   if (command === '--help') return { ...base, name: 'help' };
-  if (command === '--version') return parseVersion(rest, base);
+  if (command === '--version') return parseVersion(rest, base, restSeparator);
 
   const names = COMMAND_SPECS.map((spec) => spec.name);
   if (!names.includes(command as CliCommandName)) {
     throw unknownCommand(command);
   }
   const name = command as CliCommandName;
-  if (name === 'version') return parseVersion(rest, base);
+  if (name === 'version') return parseVersion(rest, base, restSeparator);
   if (name === 'help') {
-    if (rest.includes('-h')) return { ...base, name: 'help', helpBrief: true };
-    if (rest.includes('--help')) return { ...base, name: 'help' };
-    if (rest.length === 0) return { ...base, name: 'help' };
-    if (rest.length !== 1 || !names.includes(rest[0] as CliCommandName)) {
-      throw new UsageError(`Usage: ${specFor('help').usage}`);
+    const scanned = scanArguments(rest, restSeparator, ['-h', '--help']);
+    if (scanned.unknown) throw unknownFlag('help', scanned.unknown);
+    if (scanned.flags.includes('-h')) return { ...base, name: 'help', helpBrief: true };
+    if (scanned.flags.includes('--help')) return { ...base, name: 'help' };
+    if (scanned.values.length === 0) return { ...base, name: 'help' };
+    if (scanned.values.length !== 1 || !names.includes(scanned.values[0] as CliCommandName)) {
+      const suggestion = scanned.values.length === 1 ? suggestNearest(scanned.values[0], names) : undefined;
+      throw new UsageError(`Usage: ${specFor('help').usage}${suggestion ? `. Did you mean "${suggestion}"?` : ''}`);
     }
-    return { ...base, name: 'help', args: [rest[0]] };
+    return { ...base, name: 'help', args: [scanned.values[0]] };
   }
-  if (rest.includes('-h')) return { ...base, name: 'help', args: [name], helpBrief: true };
-  if (rest.includes('--help')) return { ...base, name: 'help', args: [name] };
+  if (leading.includes('-h')) return { ...base, name: 'help', args: [name], helpBrief: true };
+  if (leading.includes('--help')) return { ...base, name: 'help', args: [name] };
 
   switch (name) {
     case 'setup':
     case 'stop':
     case 'restart':
-    case 'clean':
-      if (rest.length !== 0) throw new UsageError(`The ${name} command does not accept extra arguments.`);
+    case 'clean': {
+      const scanned = scanArguments(rest, restSeparator, []);
+      if (scanned.unknown) throw unknownFlag(name, scanned.unknown);
+      if (scanned.values.length !== 0) throw new UsageError(`The ${name} command does not accept extra arguments.`);
       return { ...base, name };
+    }
     case 'start': {
-      const extra = rest.filter((value) => value !== '--timing');
-      if (extra.length !== 0) throw new UsageError('The start command does not accept extra arguments. Use --timing to show stages.');
-      return { ...base, name, timing: rest.includes('--timing'), args: rest };
+      const scanned = scanArguments(rest, restSeparator, ['--timing']);
+      if (scanned.unknown) throw unknownFlag('start', scanned.unknown, ['--timing']);
+      if (scanned.values.length !== 0) throw new UsageError('The start command does not accept extra arguments. Use --timing to show stages.');
+      return { ...base, name, timing: scanned.flags.includes('--timing'), args: rest };
     }
     case 'status': {
-      const extra = rest.filter((value) => value !== '--json');
-      if (extra.length !== 0) {
-        const flags = ['--json', ...GLOBAL_FLAGS.map((flag) => flag.long.split(' ')[0])];
-        const suggestion = suggestNearest(extra[0], flags);
-        throw new UsageError(`Usage: ${specFor('status').usage}.${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
-      }
-      return { ...base, name, json: rest.includes('--json'), args: rest };
+      const scanned = scanArguments(rest, restSeparator, ['--json']);
+      if (scanned.unknown) throw unknownFlag('status', scanned.unknown, ['--json']);
+      if (scanned.values.length !== 0) throw new UsageError(`Usage: ${specFor('status').usage}.`);
+      return { ...base, name, json: scanned.flags.includes('--json'), args: rest };
     }
     case 'logs': {
-      if (rest.length > 1) throw new UsageError(`Usage: ${specFor('logs').usage}`);
-      if (rest[0] && !(LOG_COMPONENTS as readonly string[]).includes(rest[0])) {
-        throw new UsageError(`logs component must be one of: ${LOG_COMPONENTS.join(', ')}.`);
+      const scanned = scanArguments(rest, restSeparator, []);
+      if (scanned.unknown) throw unknownFlag('logs', scanned.unknown);
+      if (scanned.values.length > 1) throw new UsageError(`Usage: ${specFor('logs').usage}`);
+      const component = scanned.values[0];
+      if (component && !(LOG_COMPONENTS as readonly string[]).includes(component)) {
+        const suggestion = suggestNearest(component, LOG_COMPONENTS);
+        throw new UsageError(`logs component must be one of: ${LOG_COMPONENTS.join(', ')}.${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
       }
-      return { ...base, name, args: rest, logComponent: rest[0] as ParsedCommand['logComponent'] };
+      return { ...base, name, args: rest, logComponent: component as ParsedCommand['logComponent'] };
     }
     case 'config': {
-      const parsed = parseConfigArgs(rest);
+      const parsed = parseConfigArgs(rest, restSeparator);
       return { ...base, name, args: parsed.args, json: parsed.json };
     }
-    case 'update':
-      if (rest.length !== 1 || rest[0] !== 'traefik') throw new UsageError(`Usage: ${specFor('update').usage}`);
+    case 'update': {
+      const scanned = scanArguments(rest, restSeparator, []);
+      if (scanned.unknown) throw unknownFlag('update', scanned.unknown);
+      if (scanned.values.length !== 1 || scanned.values[0] !== 'traefik') {
+        const suggestion = scanned.values.length === 1 ? suggestNearest(scanned.values[0], ['traefik']) : undefined;
+        throw new UsageError(`Usage: ${specFor('update').usage}${suggestion ? `. Did you mean "${suggestion}"?` : ''}`);
+      }
       return { ...base, name, args: rest };
+    }
     case 'uninstall': {
       let confirm: string | undefined;
-      let yes = false;
       for (let index = 0; index < rest.length; index += 1) {
         const token = rest[index];
-        if (token === '--yes' || token === '-y') yes = true;
-        else if (token === '--confirm') {
+        const beforeSeparator = restSeparator === undefined || index < restSeparator;
+        if (!beforeSeparator) throw new UsageError(`Usage: ${specFor('uninstall').usage}`);
+        if (token === '--yes' || token === '-y') continue;
+        if (token === '--confirm') {
           confirm = rest[++index];
           if (!confirm) throw new UsageError('--confirm requires the BRC data root path.');
-        } else throw new UsageError(`Usage: ${specFor('uninstall').usage}`);
+          continue;
+        }
+        if (token.startsWith('-')) throw unknownFlag('uninstall', token, ['--confirm', '--yes', '-y']);
+        throw new UsageError(`Usage: ${specFor('uninstall').usage}`);
       }
       if (!confirm) throw new UsageError('Uninstall requires --confirm <data-root>.');
       return { ...base, name, args: rest, confirm };
     }
-    case 'completion':
-      if (rest.length !== 1 || !['powershell', 'bash', 'zsh', 'fish'].includes(rest[0])) {
-        throw new UsageError(`Usage: ${specFor('completion').usage}`);
+    case 'completion': {
+      const scanned = scanArguments(rest, restSeparator, []);
+      if (scanned.unknown) throw unknownFlag('completion', scanned.unknown);
+      if (scanned.values.length !== 1 || !['powershell', 'bash', 'zsh', 'fish'].includes(scanned.values[0])) {
+        const suggestion = scanned.values.length === 1 ? suggestNearest(scanned.values[0], ['powershell', 'bash', 'zsh', 'fish']) : undefined;
+        throw new UsageError(`Usage: ${specFor('completion').usage}${suggestion ? `. Did you mean "${suggestion}"?` : ''}`);
       }
       return { ...base, name, args: rest };
+    }
     case 'diagnose': {
-      const values = rest.filter((value) => value !== '--json');
-      if (values.length < 1 || !DIAGNOSE_TARGETS.includes(values[0] as DiagnoseTarget)) {
-        throw new UsageError(`Usage: ${specFor('diagnose').usage}`);
+      const target = rest[0];
+      if (!target || !DIAGNOSE_TARGETS.includes(target as DiagnoseTarget)) {
+        if (target?.startsWith('-')) throw unknownFlag('diagnose', target, DIAGNOSE_FILTER_FLAGS);
+        const suggestion = target ? suggestNearest(target, DIAGNOSE_TARGETS) : undefined;
+        throw new UsageError(`Usage: ${specFor('diagnose').usage}${suggestion ? `. Did you mean "${suggestion}"?` : ''}`);
       }
-      const diagnose = values[0] as DiagnoseTarget;
+      const diagnose = target as DiagnoseTarget;
       if (diagnose === 'logs') {
+        const filterSeparator = restSeparator === undefined ? undefined : Math.max(0, restSeparator - 1);
         return {
           ...base,
           name,
-          args: values,
-          json: rest.includes('--json'),
+          args: rest,
+          json: false,
           diagnose,
-          diagnoseFilter: parseDiagnosticLogFilter(values.slice(1)),
+          diagnoseFilter: parseDiagnosticLogFilter(rest.slice(1), filterSeparator),
         };
       }
-      if (values.length !== 1) throw new UsageError(`Usage: ${specFor('diagnose').usage}`);
-      return {
-        ...base,
-        name,
-        args: values,
-        json: rest.includes('--json'),
-        diagnose,
-      };
+      const scanned = scanArguments(rest.slice(1), restSeparator === undefined ? undefined : Math.max(0, restSeparator - 1), []);
+      if (scanned.unknown) throw unknownFlag('diagnose', scanned.unknown, DIAGNOSE_FILTER_FLAGS);
+      if (scanned.values.length !== 0) throw new UsageError(`Usage: ${specFor('diagnose').usage}`);
+      return { ...base, name, args: rest, json: false, diagnose };
     }
     default:
       throw unknownCommand(name);
   }
 }
 
-function parseDiagnosticLogFilter(tokens: readonly string[]): DiagnosticLogFilter {
+function parseDiagnosticLogFilter(tokens: readonly string[], separatorIndex?: number): DiagnosticLogFilter {
   const filter: DiagnosticLogFilter = {};
   const levels = ['debug', 'info', 'warn', 'error'];
   const components = ['cli', 'relay', 'agent', 'traefik', 'native'];
   for (let index = 0; index < tokens.length; index++) {
+    if (separatorIndex !== undefined && index >= separatorIndex) {
+      throw new UsageError(`Usage: ${specFor('diagnose').usage}`);
+    }
     const token = tokens[index];
     const assignment = /^(--[a-z-]+)=(.*)$/.exec(token);
     const flag = assignment?.[1] ?? token;
@@ -473,7 +499,7 @@ function parseDiagnosticLogFilter(tokens: readonly string[]): DiagnosticLogFilte
         break;
       }
       default: {
-        const suggestion = suggestNearest(flag, ['--since', '--until', '--source', '--run-id', '--level', '--component', '--limit']);
+        const suggestion = suggestNearest(flag, DIAGNOSE_FILTER_FLAGS);
         throw new UsageError(`Unknown diagnose logs flag: ${flag}.${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
       }
     }
@@ -481,14 +507,16 @@ function parseDiagnosticLogFilter(tokens: readonly string[]): DiagnosticLogFilte
   return filter;
 }
 
-function parseVersion(rest: string[], base: ParsedCommand): ParsedCommand {
-  if (rest.length > 1 || (rest[0] && rest[0] !== '--json')) throw new UsageError(`Usage: ${specFor('version').usage}`);
-  return { ...base, name: 'version', json: rest[0] === '--json', args: rest };
+function parseVersion(rest: string[], base: ParsedCommand, separatorIndex?: number): ParsedCommand {
+  const scanned = scanArguments(rest, separatorIndex, ['--json']);
+  if (scanned.unknown) throw unknownFlag('version', scanned.unknown, ['--json']);
+  if (scanned.values.length !== 0) throw new UsageError(`Usage: ${specFor('version').usage}`);
+  return { ...base, name: 'version', json: scanned.flags.includes('--json'), args: rest };
 }
 
 export function parseCommand(argv: string[]): ParsedCommand {
   const global = normalizeGlobalOptions(argv);
-  const result = parseLegacyCommand(global.args);
+  const result = parseLegacyCommand(global.args, global.separatorIndex);
   const json = global.output === 'json' || result.json;
   return {
     ...result,
