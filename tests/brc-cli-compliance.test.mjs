@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseCommand } from '../packages/cli/dist/commands/parser.js';
+import { normalizeGlobalOptions } from '../packages/cli/dist/commands/options.js';
 
 const tempRoot = realpathSync.native(tmpdir());
 
@@ -191,4 +192,26 @@ test('top-level help documents the implemented global CLI contract', () => {
   for (const flag of ['--output', '--timeout', '--offline', '--no-telemetry', '--preview', '--interactive', '--no-color', '--debug']) {
     assert.match(result.stdout, new RegExp(flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
+});
+
+test('option terminator preserves flag-like values as positional arguments', () => {
+  const normalized = normalizeGlobalOptions(['config', 'set', 'proxy.rate.average', '--', '--quiet']);
+  assert.equal(normalized.quiet, false);
+  assert.deepEqual(normalized.args, ['config', 'set', 'proxy.rate.average', '--quiet']);
+  assert.throws(
+    () => parseCommand(['config', 'set', 'proxy.rate.average', '--', '--quiet']),
+    /must be a number/,
+  );
+  const parsed = parseCommand(['config', 'set', 'agent.defaultShell', '--', '--quiet']);
+  assert.deepEqual(parsed.args, ['set', 'agent.defaultShell', '--quiet']);
+  assert.equal(parsed.quiet, false);
+});
+
+test('unknown config subcommands and flags suggest the nearest name', () => {
+  assert.throws(() => parseCommand(['config', 'shwo']), /Did you mean "show"\?/);
+  assert.throws(() => parseCommand(['config', 'show', '--jsn']), /Did you mean "--json"\?/);
+  assert.throws(
+    () => parseCommand(['start', '--timng']),
+    (error) => error.exitCode === 2 && /Did you mean "--timing"\?/.test(error.message),
+  );
 });

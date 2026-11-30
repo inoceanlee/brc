@@ -21,6 +21,7 @@ export interface AgentInvocation {
   quiet: boolean;
   verbose: boolean;
   debug: boolean;
+  noColor: boolean;
   timeoutMs?: number;
   noTelemetry: boolean;
   confirm?: string;
@@ -111,7 +112,8 @@ export function parseAgentInvocation(argv: readonly string[]): AgentInvocation {
   let command: AgentCommand;
   const operands = [...positionals];
   const head = operands.shift();
-  if (!head || head === 'help' || has('help')) command = 'help';
+  if (has('version')) command = 'version';
+  else if (!head || head === 'help' || has('help')) command = 'help';
   else if (head === 'version') command = 'version';
   else if (head === 'completion') command = 'completion';
   else if (head === 'connect') command = 'connect';
@@ -148,7 +150,7 @@ export function parseAgentInvocation(argv: readonly string[]): AgentInvocation {
     allowDirectories, tokenStdin: has('token-stdin'), noBrowser: has('no-browser'),
     offline: has('offline'), preview: has('preview'), yes: has('yes'),
     noInput: has('no-input'), interactive: has('interactive'), quiet: has('quiet'),
-    verbose: has('verbose'), debug: has('debug'), timeoutMs,
+    verbose: has('verbose'), debug: has('debug'), noColor: has('no-color'), timeoutMs,
     noTelemetry: has('no-telemetry'), confirm: one('confirm'),
   };
 }

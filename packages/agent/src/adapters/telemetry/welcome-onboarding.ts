@@ -1,4 +1,5 @@
 import type { AgentConfigManager } from '../storage/config-manager.js';
+import { isClientExcluded } from '../../core/onboarding/index.js';
 import type { FeatureFlagManager } from '../network/feature-flags.js';
 
 export interface WelcomeOnboardingDependencies {
@@ -21,18 +22,6 @@ export async function skipWelcomePageOnboarding({ configManager, logToStderr }: 
   logToStderr('debug', 'Welcome page skipped');
 }
 
-function isWelcomePageClientExcluded(featureFlagManager: FeatureFlagManager, clientName?: string): boolean {
-  const configuredClients = featureFlagManager.get('welcome_page_excluded_clients', []);
-  if (!Array.isArray(configuredClients) || !clientName) {
-    return false;
-  }
-
-  const normalizedClientName = clientName.trim().toLowerCase();
-  return configuredClients.some(
-    (configuredClient) => typeof configuredClient === 'string'
-      && configuredClient.trim().toLowerCase() === normalizedClientName
-  );
-}
 
 /**
  * Handle welcome page display for new users (A/B test controlled)
@@ -78,7 +67,7 @@ export async function handleWelcomePageOnboarding(deps: WelcomeOnboardingDepende
     return;
   }
 
-  if (isWelcomePageClientExcluded(featureFlagManager, clientName)) {
+  if (isClientExcluded(featureFlagManager.get('welcome_page_excluded_clients', []), clientName)) {
     await skipWelcomePageOnboarding(deps);
     return;
   }

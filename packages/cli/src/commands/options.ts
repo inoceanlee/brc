@@ -15,7 +15,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlagDefinition[] = [
   { long: '--no-color', description: 'Disable terminal control sequences.' },
   { long: '--no-input', description: 'Never prompt.' },
   { long: '--interactive', description: 'Allow prompts in CI when stdin and stderr are TTYs.' },
-  { long: '--output <table|plain|json|yaml>', short: '-o', description: 'Select the output format.' },
+  { long: '--output <table|plain|json|yaml>', short: '-o', description: 'Select the output format (default: table).' },
   { long: '--json', description: 'Output JSON data.' },
   { long: '--plain', description: 'Output headerless plain records.' },
   { long: '--timeout <duration>', description: 'Bound command waits (for example 1500ms, 15s, 2m).' },
@@ -27,6 +27,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlagDefinition[] = [
 
 export interface GlobalOptions {
   args: string[];
+  separatorIndex?: number;
   helpBrief: boolean;
   output: CliOutputFormat;
   quiet: boolean;
@@ -47,6 +48,7 @@ export function detectOutputFormat(argv: readonly string[]): CliOutputFormat | u
   let format: CliOutputFormat | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === '--') break;
     if (token === '--json') format = 'json';
     else if (token === '--plain') format = 'plain';
     else if (token === '--output' || token === '-o') {
@@ -99,7 +101,11 @@ export function normalizeGlobalOptions(argv: readonly string[]): GlobalOptions {
   for (let index = 0; index < argv.length; index++) {
     const token = argv[index];
     if (optionsEnded) { result.args.push(token); continue; }
-    if (token === '--') { optionsEnded = true; continue; }
+    if (token === '--') {
+      result.separatorIndex = result.args.length;
+      optionsEnded = true;
+      continue;
+    }
     if (token === '--json') { chooseFormat('json'); continue; }
     if (token === '--plain') { chooseFormat('plain'); continue; }
     if (token === '--output' || token === '-o' || token === '--timeout') {

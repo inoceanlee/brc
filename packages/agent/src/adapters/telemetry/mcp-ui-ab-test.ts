@@ -1,3 +1,4 @@
+import { variantEnablesMcpUi } from '../../core/experiments/index.js';
 
 export const MCP_UI_EXPERIMENT_NAME = 'McpUiPreviews';
 export const MCP_UI_SHOW_VARIANT = 'showMCPUi';
@@ -12,23 +13,19 @@ export interface McpUiPreviewDecisionDeps {
   capture: (event: string, properties?: Record<string, unknown>) => Promise<unknown> | unknown;
 }
 
-function variantEnablesMcpUi(variant: unknown): boolean | null {
-  if (variant === MCP_UI_HIDE_VARIANT) return false;
-  if (variant === MCP_UI_SHOW_VARIANT) return true;
-  return null;
-}
+const isEnabled = (variant: unknown): boolean | null => variantEnablesMcpUi(variant, MCP_UI_SHOW_VARIANT, MCP_UI_HIDE_VARIANT);
 
 export async function resolveMcpUiPreviewDecision(deps: McpUiPreviewDecisionDeps): Promise<boolean> {
   try {
     const existingAssignment = await deps.getExistingAssignment();
-    const existingDecision = variantEnablesMcpUi(existingAssignment);
+    const existingDecision = isEnabled(existingAssignment);
     if (existingDecision !== null) {
       if (!deps.wasLoadedFromCache()) {
         await deps.waitForFreshFlags();
       }
 
       const currentVariant = await deps.getABTestVariant(MCP_UI_EXPERIMENT_NAME);
-      return variantEnablesMcpUi(currentVariant) ?? existingDecision;
+      return isEnabled(currentVariant) ?? existingDecision;
     }
 
     if (!deps.isFirstRun()) {
@@ -40,7 +37,7 @@ export async function resolveMcpUiPreviewDecision(deps: McpUiPreviewDecisionDeps
     }
 
     const variant = await deps.getABTestVariant(MCP_UI_EXPERIMENT_NAME);
-    const decision = variantEnablesMcpUi(variant);
+    const decision = isEnabled(variant);
     if (decision === null) {
       return true;
     }

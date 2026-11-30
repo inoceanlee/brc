@@ -173,6 +173,38 @@ const TOP_LEVEL_EXAMPLES = [
   'brc config show',
 ];
 
+const GLOBAL_FLAG_TOKENS: readonly string[] = GLOBAL_FLAGS.map((flag) => flag.long.split(' ')[0]);
+
+const DIAGNOSE_FILTER_FLAGS: readonly string[] = [
+  '--since', '--until', '--source', '--run-id', '--level', '--component', '--limit',
+];
+
+interface ScannedArguments {
+  readonly values: string[];
+  readonly flags: string[];
+  readonly unknown?: string;
+}
+
+function scanArguments(tokens: readonly string[], separatorIndex: number | undefined, acceptedFlags: readonly string[]): ScannedArguments {
+  const values: string[] = [];
+  const flags: string[] = [];
+  let unknown: string | undefined;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    const beforeSeparator = separatorIndex === undefined || index < separatorIndex;
+    if (beforeSeparator && acceptedFlags.includes(token)) { flags.push(token); continue; }
+    if (beforeSeparator && token.startsWith('-')) { unknown ??= token; continue; }
+    values.push(token);
+  }
+  return { values, flags, unknown };
+}
+
+function unknownFlag(name: CliCommandName, token: string, extra: readonly string[] = []): UsageError {
+  const candidates = [...extra, ...GLOBAL_FLAG_TOKENS].filter((candidate) => candidate !== token);
+  const suggestion = suggestNearest(token, candidates);
+  return new UsageError(`Unknown flag: ${token}.${suggestion ? ` Did you mean "${suggestion}"?` : ''} Run brc help ${name}.`);
+}
+
 const UNINSTALL_NOTE = [
   'pnpm remove -g @inoceanlee/brc removes only the package and keeps BRC data.',
   'Run brc uninstall --yes to stop services and remove BRC data and the global package.',
@@ -204,45 +236,65 @@ export function helpText(command?: CliCommandName, brief = false): string {
     if (!brief) lines.push('', `Docs: ${docsUrl()}`);
     return lines.join('\n');
   }
-  const lines = ['BRC unified CLI', '', 'Usage: brc <command>', '', 'Commands:'];
+  const lines = [
+    'BRC unified CLI for Relay, Traefik, and Agent.',
+    '',
+    'Usage: brc <command> [options]',
+  ];
+  if (!brief) {
+    lines.push('', 'Examples:');
+    for (const example of TOP_LEVEL_EXAMPLES) lines.push(`  ${example}`);
+  }
+  lines.push('', 'Commands:');
   for (const spec of COMMAND_SPECS) {
-    lines.push(`  ${spec.usage.replace(/^brc /, 'brc ').padEnd(46)} ${spec.summary}`);
+    lines.push(`  ${spec.usage.replace(/^brc /, '').padEnd(46)} ${spec.summary}`);
   }
   lines.push('', 'Global flags:');
   for (const flag of GLOBAL_FLAGS) {
     const label = flag.short ? `${flag.short}, ${flag.long}` : flag.long;
     lines.push(`  ${label.padEnd(46)} ${flag.description}`);
   }
+  lines.push('', 'Run brc help <command> for command-specific help and examples.');
   if (!brief) {
-    lines.push('', 'Examples:');
-    for (const example of TOP_LEVEL_EXAMPLES) lines.push(`  ${example}`);
     lines.push('', `Docs: ${docsUrl()}`, '', ...UNINSTALL_NOTE);
   }
   return lines.join('\n');
 }
 
-function stripGlobalFlags(argv: string[]): { args: string[]; quiet: boolean; verbose: boolean; noInput: boolean } {
+function stripGlobalFlags(argv: string[], separatorIndex?: number): { args: string[]; quiet: boolean; verbose: boolean; noInput: boolean } {
   const args: string[] = [];
   let quiet = false;
   let verbose = false;
   let noInput = false;
-  for (const value of argv) {
-    if (value === '--quiet') { quiet = true; continue; }
-    if (value === '--verbose') { verbose = true; continue; }
-    if (value === '--no-input') { noInput = true; continue; }
+  for (let index = 0; index < argv.length; index += 1) {
+    const value = argv[index];
+    const afterSeparator = separatorIndex !== undefined && index >= separatorIndex;
+    if (!afterSeparator) {
+      if (value === '--quiet') { quiet = true; continue; }
+      if (value === '--verbose') { verbose = true; continue; }
+      if (value === '--no-input') { noInput = true; continue; }
+    }
     args.push(value);
   }
   return { args, quiet, verbose, noInput };
 }
 
-function flagContext(argv: string[]) {
-  const { args, quiet, verbose, noInput } = stripGlobalFlags(argv);
+function flagContext(argv: string[], separatorIndex?: number) {
+  const { args, quiet, verbose, noInput } = stripGlobalFlags(argv, separatorIndex);
   return { args, quiet, verbose, noInput };
 }
 
-function parseConfigArgs(args: string[]): { args: string[]; json: boolean } {
-  const json = args.includes('--json');
-  const rest = args.filter((value) => value !== '--json');
+function parseConfigArgs(args: string[], separatorIndex?: number): { args: string[]; json: boolean } {
+  const rest: string[] = [];
+  const unknownFlags: string[] = [];
+  let json = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index];
+    const beforeSeparator = separatorIndex === undefined || index < separatorIndex;
+    if (beforeSeparator && token === '--json') { json = true; continue; }
+    if (beforeSeparator && token.startsWith('-')) unknownFlags.push(token);
+    rest.push(token);
+  }
   const [subcommand, key, value] = rest;
   const validKey = key !== undefined && isBrcSettingKey(key);
   const shapeValid = (
@@ -252,6 +304,7 @@ function parseConfigArgs(args: string[]): { args: string[]; json: boolean } {
   );
   if (!shapeValid) {
     const subcommands = ['show', 'get', 'set', 'apply', 'path'];
+    if (unknownFlags.length) throw unknownFlag('config', unknownFlags[0]);
     if (!subcommand) throw new UsageError(`Missing config subcommand. Expected: ${subcommands.join(', ')}.`);
     if (!subcommands.includes(subcommand)) {
       const suggestion = suggestNearest(subcommand, subcommands);
