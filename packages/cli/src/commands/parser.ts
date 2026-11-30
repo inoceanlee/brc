@@ -143,9 +143,9 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
   },
   {
     name: 'clean',
-    usage: 'brc clean',
+    usage: 'brc clean [--preview]',
     summary: 'Run safe cleanup of expired BRC data.',
-    examples: ['brc clean', 'brc clean --json', 'brc clean --timeout 15s'],
+    examples: ['brc clean', 'brc clean --preview', 'brc clean --json', 'brc clean --timeout 15s'],
   },
   {
     name: 'uninstall',
@@ -327,7 +327,7 @@ function parseConfigArgs(args: string[], separatorIndex?: number): { args: strin
  * Single source of truth for command syntax. Both help output and argument
  * validation derive from the same specification so they cannot drift apart.
  */
-function parseLegacyCommand(argv: string[], separatorIndex?: number): ParsedCommand {
+function parseLegacyCommand(argv: string[], separatorIndex?: number, preview = false): ParsedCommand {
   const { args: stripped, quiet, verbose, noInput } = flagContext(argv, separatorIndex);
   const base: ParsedCommand = {
     name: 'help', args: [], json: false, timing: false, quiet, verbose, noInput, includeStatus: false,
@@ -416,7 +416,7 @@ function parseLegacyCommand(argv: string[], separatorIndex?: number): ParsedComm
         const token = rest[index];
         const beforeSeparator = restSeparator === undefined || index < restSeparator;
         if (!beforeSeparator) throw new UsageError(`Usage: ${specFor('uninstall').usage}`);
-        if (token === '--yes' || token === '-y') continue;
+        if (token === '--yes' || token === '-y' || token === '--preview' || token === '-n') continue;
         if (token === '--confirm') {
           confirm = rest[++index];
           if (!confirm) throw new UsageError('--confirm requires the BRC data root path.');
@@ -425,7 +425,7 @@ function parseLegacyCommand(argv: string[], separatorIndex?: number): ParsedComm
         if (token.startsWith('-')) throw unknownFlag('uninstall', token, ['--confirm', '--yes', '-y']);
         throw new UsageError(`Usage: ${specFor('uninstall').usage}`);
       }
-      if (!confirm) throw new UsageError('Uninstall requires --confirm <data-root>.');
+      if (!confirm && !preview) throw new UsageError('Uninstall requires --confirm <data-root>.');
       return { ...base, name, args: rest, confirm };
     }
     case 'completion': {
@@ -516,7 +516,7 @@ function parseVersion(rest: string[], base: ParsedCommand, separatorIndex?: numb
 
 export function parseCommand(argv: string[]): ParsedCommand {
   const global = normalizeGlobalOptions(argv);
-  const result = parseLegacyCommand(global.args, global.separatorIndex);
+  const result = parseLegacyCommand(global.args, global.separatorIndex, global.preview);
   const json = global.output === 'json' || result.json;
   return {
     ...result,

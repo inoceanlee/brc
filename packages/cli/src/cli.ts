@@ -90,6 +90,7 @@ const READ_ONLY_CONFIG_ACTIONS = new Set(['show', 'get', 'path']);
 
 function isReadOnlyCommand(parsed: ParsedCommand | undefined): boolean {
   if (!parsed) return true;
+  if (parsed.preview) return true;
   switch (parsed.name) {
     case 'help':
     case 'version':
@@ -207,7 +208,7 @@ async function dispatch(
   clean: () => Promise<void | CleanupReport>,
   skipAutomaticCleanup: () => void,
 ): Promise<number> {
-  if (parsed.preview && ['setup', 'start', 'stop', 'restart', 'uninstall', 'clean'].includes(parsed.name)) {
+  if (parsed.preview && ['setup', 'start', 'stop', 'restart'].includes(parsed.name)) {
     throw new UsageError(`--preview is unsupported for brc ${parsed.name}; no changes were made.`);
   }
   if (parsed.offline && parsed.name === 'update') {
@@ -299,7 +300,18 @@ async function dispatch(
       return completeCommand(await deps.commands.config(parsed.args, { json: parsed.json, preview: parsed.preview, signal: deps.signal }), parsed, deps);
     case 'update':
       return completeCommand(await deps.commands.updateTraefik(deps.signal), parsed, deps);
-    case 'clean':
+    case 'clean': {
+      if (parsed.preview) {
+        skipAutomaticCleanup();
+        const dataDir = deps.paths.data;
+        let entries: string[] = [];
+        try { entries = readdirSync(dataDir); } catch { }
+        return renderOutput(cliSuccess({
+          command: 'clean', preview: true,
+          changes: entries.map((name) => ({ action: 'remove', target: name })),
+          summary: { remove: entries.length },
+        }), parsed, deps);
+      }
       skipAutomaticCleanup();
       const report = await clean();
       if (report?.failures.length) {
@@ -307,7 +319,22 @@ async function dispatch(
           run: 'brc clean', retryable: true, details: report }), parsed, deps);
       }
       return renderOutput(cliSuccess({ command: 'clean', status: 'success', ...report }), parsed, deps);
-    case 'uninstall':
+    }
+    case 'uninstall': {
+      if (parsed.preview) {
+        skipAutomaticCleanup();
+        const changes = [
+          { action: 'stop', target: 'relay, traefik, agent services' },
+          { action: 'remove', target: deps.paths.data },
+          { action: 'remove', target: deps.paths.config },
+          { action: 'remove', target: 'saved credentials and relay identity database' },
+          { action: 'remove', target: 'global brc package' },
+        ];
+        return renderOutput(cliSuccess({
+          command: 'uninstall', preview: true, changes,
+          summary: { remove: 4, stop: 1 },
+        }), parsed, deps);
+      }
       skipAutomaticCleanup();
       return completeCommand(await deps.commands.uninstall({
         yes: parsed.args.includes('--yes') || parsed.args.includes('-y'),
@@ -315,6 +342,7 @@ async function dispatch(
         structuredOutput: parsed.output !== 'table',
         signal: deps.signal,
       }, async () => { await clean(); }), parsed, deps);
+    }
     default:
       throw new UsageError(`Unknown command: ${parsed.name}. Run brc help for usage.`);
   }
