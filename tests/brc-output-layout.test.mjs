@@ -70,3 +70,18 @@ test('verbose error stack appears after the fix suggestion', async () => {
   const stack = output.indexOf('boom', fix + 1);
   assert.ok(fix >= 0 && stack > fix);
 });
+
+test('function table keeps sampling rate column in table and card layouts', async () => {
+  const { renderCliResult, cliSuccess } = await import('../packages/shared/dist/index.js');
+  const rows = [
+    { name: 'hot', calls: 2000, sampleRate: 0.0625, sampledCalls: 1002, totalMs: 30 },
+    { name: 'cold', calls: 3, sampleRate: 1, sampledCalls: 3, totalMs: 4 },
+  ];
+  let wide = '';
+  let narrow = '';
+  renderCliResult(cliSuccess(rows), { format: 'table', width: 120 }, { stdout: (t) => { wide = t; }, stderr: () => {} });
+  renderCliResult(cliSuccess(rows), { format: 'table', width: 20 }, { stdout: (t) => { narrow = t; }, stderr: () => {} });
+  assert.match(wide, /sampleRate/);
+  assert.match(wide, /0\.0625/);
+  assert.match(narrow, /sampleRate: 0\.0625/);
+});

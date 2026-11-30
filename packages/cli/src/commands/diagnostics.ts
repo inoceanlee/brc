@@ -53,6 +53,8 @@ export interface FunctionDiagnosticRow {
   kind: string;
   asyncWallMs: number;
   errors: number;
+  sampleRate: number;
+  sampledCalls: number;
 }
 
 export interface ResourceDiagnosticRow {
@@ -136,6 +138,8 @@ export async function readFunctionDiagnostics(store: Pick<DiagnosticSnapshotPort
         kind: entry.kind,
         asyncWallMs: entry.asyncWallMs,
         errors: entry.errors,
+        sampleRate: entry.sampleRate ?? 1,
+        sampledCalls: entry.sampledCalls ?? entry.calls,
       });
     }
   }
