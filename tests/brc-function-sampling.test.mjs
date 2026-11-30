@@ -69,6 +69,21 @@ test('function timing estimates total from sampled durations', () => {
   assert.equal(entry.totalMs, 4);
 });
 
+test('nested calls do not inflate the sampled duration estimate', () => {
+  const reads = [0, 5];
+  let index = 0;
+  const clock = () => reads[index++] ?? reads[reads.length - 1];
+  const timing = new FunctionTiming({ clock, samplePolicy: { highFrequencyCalls: 1, sampleEvery: 100 } });
+  const root = timing.begin('nested');
+  for (let inner = 0; inner < 10; inner += 1) timing.end(timing.begin('nested'));
+  timing.end(root);
+  const entry = timing.snapshot().entries.find((item) => item.id === 'nested');
+  assert.ok(entry);
+  assert.equal(entry.calls, 11);
+  assert.equal(entry.sampledCalls, 1);
+  assert.equal(entry.totalMs, 5);
+});
+
 test('function timing default policy marks low frequency calls as full samples', () => {
   const timing = new FunctionTiming({ clock: countingClock() });
   const token = timing.begin('low');

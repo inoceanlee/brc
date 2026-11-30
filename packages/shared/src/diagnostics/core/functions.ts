@@ -58,6 +58,7 @@ export const DEFAULT_MAX_FUNCTION_ENTRIES = 2_000;
 interface Aggregate {
   calls: number;
   sampledCalls: number;
+  rootCalls: number;
   measuredMs: number;
   maxMs: number;
   asyncWallMs: number;
@@ -123,15 +124,17 @@ export class FunctionTiming {
         this.droppedIds += 1;
         return undefined;
       }
-      aggregate = { calls: 0, sampledCalls: 0, measuredMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
+      aggregate = { calls: 0, sampledCalls: 0, rootCalls: 0, measuredMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
       this.aggregates.set(id, aggregate);
     }
     const tokens = this.active.get(id) ?? new Set<FunctionTimingToken>();
     aggregate.calls += 1;
     const sampled = this.shouldSample(aggregate.calls);
+    const root = tokens.size === 0;
+    if (root) aggregate.rootCalls += 1;
     const token: FunctionTimingToken = {
       id,
-      root: tokens.size === 0,
+      root,
       started: sampled ? this.clock() : 0,
       kind,
       sampled,
@@ -180,7 +183,7 @@ export class FunctionTiming {
       };
       const sampleRate = aggregate.calls > this.highFrequencyCalls ? 1 / this.sampleEvery : 1;
       const estimate = sampleRate === 1 || aggregate.sampledCalls === 0
-        ? 1 : aggregate.calls / aggregate.sampledCalls;
+        ? 1 : aggregate.rootCalls / aggregate.sampledCalls;
       const totalMs = aggregate.measuredMs * estimate;
       const asyncWallMs = aggregate.asyncWallMs * estimate;
       entries.push({
@@ -218,11 +221,12 @@ export class FunctionTiming {
         this.droppedIds += 1;
         return;
       }
-      aggregate = { calls: 0, sampledCalls: 0, measuredMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
+      aggregate = { calls: 0, sampledCalls: 0, rootCalls: 0, measuredMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
       this.aggregates.set(record.id, aggregate);
     }
     aggregate.calls += 1;
     this.totalCalls += 1;
+    if (record.root) aggregate.rootCalls += 1;
     if (record.failed) {
       aggregate.errors += 1;
       if (!this.failures.has(record.id)) {

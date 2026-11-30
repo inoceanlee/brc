@@ -212,14 +212,24 @@ function databaseSize(filename: string): number {
 export function openReadOnlyDatabase(filename: string): DatabaseSync {
   return new DatabaseSync(filename, { readOnly: true });
 }
-function migrateSampleColumns(connection: DatabaseSync): void {
+function functionStatsColumns(connection: DatabaseSync): Set<string> {
   const columns = connection.prepare('PRAGMA table_info(function_stats)').all() as Array<{ name: string }>;
-  const names = new Set(columns.map((column) => column.name));
-  if (!names.has('sample_rate')) {
-    connection.exec('ALTER TABLE function_stats ADD COLUMN sample_rate REAL NOT NULL DEFAULT 1');
-  }
-  if (!names.has('sampled_calls')) {
-    connection.exec('ALTER TABLE function_stats ADD COLUMN sampled_calls INTEGER NOT NULL DEFAULT 0');
+  return new Set(columns.map((column) => column.name));
+}
+
+function migrateSampleColumns(connection: DatabaseSync): void {
+  connection.exec('BEGIN IMMEDIATE');
+  try {
+    if (!functionStatsColumns(connection).has('sample_rate')) {
+      connection.exec('ALTER TABLE function_stats ADD COLUMN sample_rate REAL NOT NULL DEFAULT 1');
+    }
+    if (!functionStatsColumns(connection).has('sampled_calls')) {
+      connection.exec('ALTER TABLE function_stats ADD COLUMN sampled_calls INTEGER NOT NULL DEFAULT 0');
+    }
+    connection.exec('COMMIT');
+  } catch (error) {
+    try { connection.exec('ROLLBACK'); } catch { }
+    throw error;
   }
 }
 
