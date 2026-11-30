@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { RESOURCE_SAMPLE_INTERVAL_MAX_MS, RESOURCE_SAMPLE_INTERVAL_MIN_MS } from 'brc-shared';
 import type {
   DiagnosticSnapshot,
   DiagnosticSnapshotPort,
@@ -141,8 +142,10 @@ export class ManagedProcessResourceSampler {
     if (!/^[A-Za-z0-9_.-]{1,128}$/.test(options.instanceId)) {
       throw new Error('Managed process resource instance ID is invalid.');
     }
-    if (!Number.isSafeInteger(options.intervalMs) || options.intervalMs < 100 || options.intervalMs > 60_000) {
-      throw new Error('Managed process resource interval must be between 100 and 60000 ms.');
+    if (!Number.isSafeInteger(options.intervalMs)
+        || options.intervalMs < RESOURCE_SAMPLE_INTERVAL_MIN_MS
+        || options.intervalMs > RESOURCE_SAMPLE_INTERVAL_MAX_MS) {
+      throw new Error(`Managed process resource interval must be between ${RESOURCE_SAMPLE_INTERVAL_MIN_MS} and ${RESOURCE_SAMPLE_INTERVAL_MAX_MS} ms.`);
     }
     if (!path.isAbsolute(options.runtimeDirectory)) throw new Error('Managed process runtime directory must be absolute.');
     this.identity = options.identity;

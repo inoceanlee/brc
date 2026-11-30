@@ -8,6 +8,9 @@ export const RESOURCE_SAMPLE_INTERVAL_MIN_MS = 100;
 export const RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS = 1_000;
 export const RESOURCE_SAMPLE_INTERVAL_MAX_MS = 60_000;
 export const DIAGNOSTIC_SINGLE_SAMPLE_MAX_MS = 1_000;
+export const FUNCTION_HIGH_FREQUENCY_CALLS = 1_000;
+export const FUNCTION_SAMPLE_EVERY = 16;
+export const FUNCTION_SAMPLE_RATE = 1 / FUNCTION_SAMPLE_EVERY;
 
 export const SNAPSHOT_STALE_MULTIPLIER = 3;
 export const SNAPSHOT_STALE_MIN_MS = 60_000;
@@ -183,10 +186,14 @@ export const IDENTITY_INSPECTION_RETRY_COUNT = 1;
 export const TRAEFIK_RELEASE_LOOKUP_ATTEMPTS = 2;
 export const TRAEFIK_RELEASE_RETRY_DELAY_MS = 1_000;
 
+export function normalizePublicUrl(value: string): string {
+  return value.trim().replace(/\/+$/, '');
+}
+
 export function resolvePublicUrl(settings: BrcSettings): string {
   const configured = settings.services.publicUrl?.trim();
   const fallback = `http://127.0.0.1:${settings.services.proxyPort}`;
-  return (configured || fallback).replace(/\/+$/, '');
+  return normalizePublicUrl(configured || fallback);
 }
 
 export const DEFAULT_SETTINGS: Readonly<BrcSettings> = Object.freeze({

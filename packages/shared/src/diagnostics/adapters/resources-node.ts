@@ -1,4 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import {
+  RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS,
+  RESOURCE_SAMPLE_INTERVAL_MAX_MS,
+  RESOURCE_SAMPLE_INTERVAL_MIN_MS,
+} from '../../config/core/settings.js';
 import type { ResourcePeak, ResourceSample, ResourceSamplePort } from '../core/ports.js';
 
 export interface NodeResourceSamplerOptions {
@@ -39,9 +44,11 @@ export class NodeResourceSampler implements ResourceSamplePort {
   private cpuPercent: number | null = null;
 
   constructor(options: NodeResourceSamplerOptions = {}) {
-    this.intervalMs = options.intervalMs ?? 1_000;
-    if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 100 || this.intervalMs > 60_000) {
-      throw new Error('Resource sample interval must be between 100 and 60000 ms.');
+    this.intervalMs = options.intervalMs ?? RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS;
+    if (!Number.isSafeInteger(this.intervalMs)
+        || this.intervalMs < RESOURCE_SAMPLE_INTERVAL_MIN_MS
+        || this.intervalMs > RESOURCE_SAMPLE_INTERVAL_MAX_MS) {
+      throw new Error(`Resource sample interval must be between ${RESOURCE_SAMPLE_INTERVAL_MIN_MS} and ${RESOURCE_SAMPLE_INTERVAL_MAX_MS} ms.`);
     }
     this.clock = options.clock ?? (() => performance.now());
     this.now = options.now ?? (() => new Date());

@@ -8,7 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { ManagedProcessResourceSampler } from '../packages/cli/dist/adapters/process/resources.js';
 import { inspectProcess } from '../packages/cli/dist/adapters/process/identity.js';
-import { SqliteDiagnosticsStore, resolveDiagnosticsDbPath } from '../packages/shared/dist/index.js';
+import {
+  RESOURCE_SAMPLE_INTERVAL_MAX_MS,
+  RESOURCE_SAMPLE_INTERVAL_MIN_MS,
+  SqliteDiagnosticsStore,
+  resolveDiagnosticsDbPath,
+} from '../packages/shared/dist/index.js';
 
 test('Traefik binary sampler writes bounded snapshots and marks the final sample exited', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brc-traefik-resource-'));
@@ -155,4 +160,19 @@ test('snapshot write failure removes the transient Traefik binary record', async
   });
   await assert.rejects(sampler.start(), /storage failed/);
   await assert.rejects(readFile(path.join(root, 'runtime', 'traefik-child.json')), { code: 'ENOENT' });
+});
+
+test('managed sampler interval bounds come from shared constants', () => {
+  const identity = { pid: process.pid, createdAt: 0, executablePath: 'node', commandLine: 'node' };
+  const bounds = new RegExp(`${RESOURCE_SAMPLE_INTERVAL_MIN_MS}.*${RESOURCE_SAMPLE_INTERVAL_MAX_MS}`);
+  assert.throws(() => new ManagedProcessResourceSampler({
+    identity, instanceId: 'bounds', runtimeDirectory: os.tmpdir(),
+    intervalMs: RESOURCE_SAMPLE_INTERVAL_MIN_MS - 1,
+    snapshots: { write: async () => {} },
+  }), bounds);
+  assert.throws(() => new ManagedProcessResourceSampler({
+    identity, instanceId: 'bounds', runtimeDirectory: os.tmpdir(),
+    intervalMs: RESOURCE_SAMPLE_INTERVAL_MAX_MS + 1,
+    snapshots: { write: async () => {} },
+  }), bounds);
 });

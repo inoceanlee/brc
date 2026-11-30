@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {
+  RESOURCE_SAMPLE_INTERVAL_MAX_MS,
+  RESOURCE_SAMPLE_INTERVAL_MIN_MS,
+} from '../packages/shared/dist/config/core/settings.js';
 import { NodeResourceSampler, sampleNodeResources } from '../packages/shared/dist/diagnostics/adapters/resources-node.js';
 
 test('sampler reports CPU time, RSS, heap and an explicitly sourced peak', async (t) => {
@@ -44,7 +48,9 @@ test('short-lived sampling helper returns a usable sample without timers left be
   assert.equal(handles.filter((name) => name === 'Timeout').length, 0);
 });
 
-test('invalid sampling intervals are rejected', () => {
-  assert.throws(() => new NodeResourceSampler({ intervalMs: 1 }), /between 100 and 60000/);
+test('invalid sampling intervals are rejected using shared bounds', () => {
+  const bounds = new RegExp(`${RESOURCE_SAMPLE_INTERVAL_MIN_MS}.*${RESOURCE_SAMPLE_INTERVAL_MAX_MS}`);
+  assert.throws(() => new NodeResourceSampler({ intervalMs: RESOURCE_SAMPLE_INTERVAL_MIN_MS - 1 }), bounds);
+  assert.throws(() => new NodeResourceSampler({ intervalMs: RESOURCE_SAMPLE_INTERVAL_MAX_MS + 1 }), bounds);
 });
 
