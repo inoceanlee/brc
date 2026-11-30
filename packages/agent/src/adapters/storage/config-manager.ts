@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { lstat, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  DEFAULT_SETTINGS, resolveSettings, withSettingValue,
+  DEFAULT_SETTINGS, createYamlSettingsCodec, resolveSettings, withSettingValue,
   type BrcSettings, type BrcSettingKey, type SettingsStorePort,
 } from 'brc-shared';
 import { parseEditableValue, type ConfigFieldKey } from '../../core/config-field-definitions.js';
@@ -29,11 +28,7 @@ export interface AgentConfigOptions {
   legacyDirectory?: string;
 }
 
-const requireFromHere = createRequire(import.meta.url);
-const yaml = requireFromHere('js-yaml') as {
-  safeLoad(contents: string): unknown;
-  safeDump(value: unknown, options: { noRefs: boolean }): string;
-};
+const codec = createYamlSettingsCodec();
 
 const fields = {
   blockedCommands: 'agent.blockedCommands',
@@ -148,15 +143,12 @@ export class AgentConfigManager {
 
   private async updateDocument(storage: ConfigStorage, mutate: (data: ServerConfig) => unknown): Promise<unknown> {
     await storage.prepare();
-    const release = await storage.lock();
-    try {
+    return storage.withLock(async () => {
       const state = await this.readDocument(storage);
       const value = mutate(state);
       await storage.write(state);
       return clone(value);
-    } finally {
-      await release();
-    }
+    });
   }
 
   private async migrateLegacy(filename: string): Promise<void> {
@@ -172,7 +164,7 @@ export class AgentConfigManager {
       throw error;
     }
     const existing = await this.settingsStore.read();
-    const document = existing.revision === null ? {} : yaml.safeLoad(await readFile(this.paths.configFile, 'utf8'));
+    const document = existing.revision === null ? {} : codec.parse(await readFile(this.paths.configFile, 'utf8'));
     const migrateSettings = Object.entries(fields)
       .filter(([name, key]) => Object.hasOwn(legacy, name) && !hasExplicitYamlKey(document, key))
       .map(([name, key]) => ({ key: key as BrcSettingKey, value: legacy[name] }));

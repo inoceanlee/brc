@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PROGRESS_REFRESH_INTERVAL_MS } from '../packages/shared/dist/progress/core.js';
 
 const workspaceRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -9,7 +10,7 @@ export const RELEASE_CONFIG = Object.freeze({
   registry: 'https://registry.npmjs.org/',
   artifactDirectory: path.join(workspaceRoot, 'artifacts', 'releases'),
   validationNames: Object.freeze(['package', 'e2e', 'dryRun']),
-  progressIntervalMs: 120,
+  progressIntervalMs: PROGRESS_REFRESH_INTERVAL_MS,
   progressHeartbeatMs: 15000,
   registryAttempts: 240,
   registryPollMs: 5000,

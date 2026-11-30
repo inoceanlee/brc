@@ -32,7 +32,7 @@ await import(${JSON.stringify(new URL('../packages/agent/dist/cli.js', import.me
 }
 
 test('bare, help, and version commands are offline and return success', () => {
-  for (const args of [[], ['help'], ['--help'], ['version']]) {
+  for (const args of [[], ['help'], ['--help'], ['version'], ['--version']]) {
     const result = run(args);
     assert.equal(result.status, 0, String(result.stderr));
     assert.ok(result.stdout.trim());
@@ -177,6 +177,25 @@ test('disabled Agent diagnostics does not validate inactive sampling overrides',
   assert.equal(result.status, 2, result.stderr);
   assert.equal(JSON.parse(result.stderr).error.code, 'INVALID_USAGE');
   assert.doesNotMatch(result.stderr, /BRC_DIAGNOSTICS_RESOURCE_SAMPLE_MS/);
+});
+
+test('timeout accepts duration units and rejects zero or malformed values', () => {
+  const accepted = run(['help', '--timeout', '15s']);
+  assert.equal(accepted.status, 0, String(accepted.stderr));
+  for (const value of ['0', 'abc']) {
+    const rejected = run(['help', '--timeout', value]);
+    assert.equal(rejected.status, 2, String(rejected.stderr));
+    assert.match(rejected.stderr, /ms, s, or m/);
+  }
+});
+
+test('unknown commands and options suggest the closest spelling', () => {
+  const command = run(['conect']);
+  assert.equal(command.status, 2, command.stderr);
+  assert.match(command.stderr, /Did you mean "connect"\?/);
+  const option = run(['version', '--jso']);
+  assert.equal(option.status, 2, option.stderr);
+  assert.match(option.stderr, /Did you mean "--json"\?/);
 });
 
 test('Agent CLI accepts the supervisor managed identity marker', () => {

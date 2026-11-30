@@ -5,7 +5,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   DEFAULT_SETTINGS,
+  RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS,
   RESOURCE_SAMPLE_INTERVAL_MAX_MS,
+  normalizePublicUrl,
+  resolvePublicUrl,
   resolveSettings,
   withSettingValue,
 } from '../packages/shared/dist/config/core/settings.js';
@@ -94,6 +97,16 @@ test('sampling interval bounds come from the configuration model', () => {
     version: 1, diagnostics: { resourceSampleMs: RESOURCE_SAMPLE_INTERVAL_MAX_MS },
   }, {});
   assert.equal(resolved.fileSettings.diagnostics.resourceSampleMs, RESOURCE_SAMPLE_INTERVAL_MAX_MS);
+});
+
+test('public url normalization is shared and strips trailing slashes', () => {
+  assert.equal(normalizePublicUrl(' https://brc.example.com/// '), 'https://brc.example.com');
+  assert.equal(normalizePublicUrl('http://127.0.0.1:3000/'), 'http://127.0.0.1:3000');
+  const configured = { ...DEFAULT_SETTINGS, services: { ...DEFAULT_SETTINGS.services, publicUrl: 'https://brc.test/' } };
+  assert.equal(resolvePublicUrl(configured), normalizePublicUrl(configured.services.publicUrl));
+  const fallback = { ...DEFAULT_SETTINGS, services: { ...DEFAULT_SETTINGS.services, publicUrl: '' } };
+  assert.equal(resolvePublicUrl(fallback), `http://127.0.0.1:${fallback.services.proxyPort}`);
+  assert.equal(DEFAULT_SETTINGS.diagnostics.resourceSampleMs, RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS);
 });
 
 test('last-good checkpoint recovers settings after the primary file is damaged', async (t) => {

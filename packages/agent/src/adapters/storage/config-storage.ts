@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import { watch, type FSWatcher } from 'fs';
 import path from 'path';
-import lockfile from 'proper-lockfile';
+import { runWithFileLock } from 'brc-shared';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ServerConfig } from './config-manager.js';
 
@@ -48,11 +48,8 @@ export class ConfigStorage {
     }
   }
 
-  lock(): Promise<() => Promise<void>> {
-    return lockfile.lock(this.configPath, {
-      realpath: false, stale: 30_000, update: 10_000,
-      retries: { retries: 100, factor: 1.2, minTimeout: 10, maxTimeout: 100 }
-    });
+  withLock<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return runWithFileLock(this.configPath, { realpath: false }, operation, signal);
   }
 
   watch(onChange: () => void): FSWatcher {

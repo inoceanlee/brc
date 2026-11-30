@@ -1,18 +1,12 @@
-import { createRequire } from 'node:module';
-import { removeSettingsFile, writeSettingsText } from 'brc-shared';
+import { createYamlSettingsCodec, removeSettingsFile, writeSettingsText } from 'brc-shared';
 import path from 'node:path';
 import type { BrcPaths } from './paths.js';
 import type { BrcSettings } from './settings.js';
 
-interface YamlSerializer {
-  safeDump(value: unknown, options: { noRefs: boolean }): string;
-}
-
-const requireFromHere = createRequire(import.meta.url);
+const codec = createYamlSettingsCodec();
 
 export function serializeSettings(settings: Readonly<BrcSettings>): string {
-  const yaml = requireFromHere('js-yaml') as YamlSerializer;
-  return yaml.safeDump(settings, { noRefs: true });
+  return codec.stringify(settings);
 }
 
 

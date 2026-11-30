@@ -193,7 +193,16 @@ async function installChrome(): Promise<CachedPuppeteerChrome> {
         cacheDir,
         downloadProgressCallback: (downloadedBytes: number, totalBytes: number) => {
             const percent = Math.round((downloadedBytes / totalBytes) * 100);
-            process.stderr.write(`\rDownloading Chrome: ${percent}%`);
+            const interactive = process.stderr.isTTY
+                && !process.env.NO_COLOR
+                && process.env.TERM !== 'dumb'
+                && !process.env.CI
+                && !process.env.BRC_NO_INPUT;
+            if (interactive) {
+                process.stderr.write(`\rDownloading Chrome: ${percent}%`);
+            } else {
+                pdfLogPort.info(`Chrome download: ${percent}%`);
+            }
         },
     });
 

@@ -32,6 +32,31 @@ test('core preview file typing uses pure string logic without Node path import',
   assert.equal(resolvePreviewFileType('/a/b/data.bin'), 'unsupported');
 });
 
+test('core experiment rules stay pure and preserve weighted split behavior', async () => {
+  const { hashCode, selectWeightedVariant, variantEnablesMcpUi } = await import(
+    pathToFileURL(path.join(repoRoot, 'packages', 'agent', 'dist', 'core', 'experiments', 'index.js')).href
+  );
+  assert.equal(hashCode('client-experiment'), hashCode('client-experiment'));
+  const variants = [{ name: 'a', weight: 20 }, { name: 'b', weight: 80 }];
+  assert.equal(selectWeightedVariant(variants, 0), 'a');
+  assert.equal(selectWeightedVariant(variants, 19), 'a');
+  assert.equal(selectWeightedVariant(variants, 20), 'b');
+  assert.equal(selectWeightedVariant(variants, 99), 'b');
+  assert.equal(variantEnablesMcpUi('show', 'show', 'hide'), true);
+  assert.equal(variantEnablesMcpUi('hide', 'show', 'hide'), false);
+  assert.equal(variantEnablesMcpUi('other', 'show', 'hide'), null);
+});
+
+test('core onboarding exclusion rule is pure and case insensitive', async () => {
+  const { isClientExcluded } = await import(
+    pathToFileURL(path.join(repoRoot, 'packages', 'agent', 'dist', 'core', 'onboarding', 'index.js')).href
+  );
+  assert.equal(isClientExcluded(['VSCode', 'Cursor'], ' vscode '), true);
+  assert.equal(isClientExcluded(['VSCode'], 'JetBrains'), false);
+  assert.equal(isClientExcluded(undefined, 'VSCode'), false);
+  assert.equal(isClientExcluded(['VSCode'], undefined), false);
+});
+
 
 test('credential migration runs for a custom data root and always offers the legacy path', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'brc-t10-home-'));

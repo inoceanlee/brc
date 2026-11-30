@@ -1,5 +1,5 @@
+import { parseDurationMs, suggestNearest, type CliOutputFormat } from 'brc-shared';
 import { UsageError } from './parser.js';
-import type { CliOutputFormat } from 'brc-shared';
 
 export interface GlobalFlagDefinition {
   readonly long: string;
@@ -15,7 +15,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlagDefinition[] = [
   { long: '--no-color', description: 'Disable terminal control sequences.' },
   { long: '--no-input', description: 'Never prompt.' },
   { long: '--interactive', description: 'Allow prompts in CI when stdin and stderr are TTYs.' },
-  { long: '--output <table|plain|json|yaml>', short: '-o', description: 'Select the output format.' },
+  { long: '--output <table|plain|json|yaml>', short: '-o', description: 'Select the output format (default: table).' },
   { long: '--json', description: 'Output JSON data.' },
   { long: '--plain', description: 'Output headerless plain records.' },
   { long: '--timeout <duration>', description: 'Bound command waits (for example 1500ms, 15s, 2m).' },
@@ -27,6 +27,7 @@ export const GLOBAL_FLAGS: readonly GlobalFlagDefinition[] = [
 
 export interface GlobalOptions {
   args: string[];
+  separatorIndex?: number;
   helpBrief: boolean;
   output: CliOutputFormat;
   quiet: boolean;
@@ -47,6 +48,7 @@ export function detectOutputFormat(argv: readonly string[]): CliOutputFormat | u
   let format: CliOutputFormat | undefined;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === '--') break;
     if (token === '--json') format = 'json';
     else if (token === '--plain') format = 'plain';
     else if (token === '--output' || token === '-o') {
@@ -81,22 +83,29 @@ export function normalizeGlobalOptions(argv: readonly string[]): GlobalOptions {
   let explicitFormat: string | undefined;
   let optionsEnded = false;
   const chooseFormat = (value: string): void => {
-    if (!FORMATS.includes(value)) throw new UsageError('Output format must be table, json, yaml, or plain.');
+    if (!FORMATS.includes(value)) {
+      const suggestion = suggestNearest(value, FORMATS);
+      throw new UsageError('Output format must be table, json, yaml, or plain.' + (suggestion ? ` Did you mean "${suggestion}"?` : ''));
+    }
     if (explicitFormat && explicitFormat !== value) throw new UsageError('Conflicting output formats.');
     explicitFormat = value;
     result.output = value as CliOutputFormat;
   };
   const setDuration = (value: string): void => {
-    const match = /^(\d+)(ms|s|m)?$/.exec(value);
-    if (!match) throw new UsageError('--timeout expects a positive duration such as 500ms, 15s, or 2m.');
-    const ms = Number(match[1]) * (match[2] === 'm' ? 60000 : match[2] === 's' ? 1000 : 1);
-    if (!Number.isSafeInteger(ms) || ms <= 0) throw new UsageError('--timeout must be a positive duration.');
-    result.timeoutMs = ms;
+    try {
+      result.timeoutMs = parseDurationMs(value);
+    } catch (error) {
+      throw new UsageError('--timeout: ' + (error instanceof Error ? error.message : 'Invalid duration.'));
+    }
   };
   for (let index = 0; index < argv.length; index++) {
     const token = argv[index];
     if (optionsEnded) { result.args.push(token); continue; }
-    if (token === '--') { optionsEnded = true; continue; }
+    if (token === '--') {
+      result.separatorIndex = result.args.length;
+      optionsEnded = true;
+      continue;
+    }
     if (token === '--json') { chooseFormat('json'); continue; }
     if (token === '--plain') { chooseFormat('plain'); continue; }
     if (token === '--output' || token === '-o' || token === '--timeout') {
@@ -121,7 +130,10 @@ export function normalizeGlobalOptions(argv: readonly string[]): GlobalOptions {
         else if (flag === 'n') result.preview = true;
         else if (flag === 'y') result.args.push('--yes');
         else if (flag === 'h') { result.args.push('--help'); result.helpBrief = true; }
-        else throw new UsageError('Unknown short flag: -' + flag);
+        else {
+          const suggestion = suggestNearest('-' + flag, ['-h', '-q', '-v', '-n', '-y']);
+          throw new UsageError('Unknown short flag: -' + flag + (suggestion ? `. Did you mean "${suggestion}"?` : ''));
+        }
       }
       continue;
     }

@@ -117,7 +117,9 @@ CREATE TABLE IF NOT EXISTS function_stats (
   total_ms REAL NOT NULL,
   max_ms REAL NOT NULL,
   async_wall_ms REAL NOT NULL,
-  errors INTEGER NOT NULL
+  errors INTEGER NOT NULL,
+  sample_rate REAL NOT NULL DEFAULT 1,
+  sampled_calls INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_functions_epoch ON function_stats(epoch_ms);
 CREATE TABLE IF NOT EXISTS trace_stages (
@@ -210,6 +212,26 @@ function databaseSize(filename: string): number {
 export function openReadOnlyDatabase(filename: string): DatabaseSync {
   return new DatabaseSync(filename, { readOnly: true });
 }
+function functionStatsColumns(connection: DatabaseSync): Set<string> {
+  const columns = connection.prepare('PRAGMA table_info(function_stats)').all() as Array<{ name: string }>;
+  return new Set(columns.map((column) => column.name));
+}
+
+function migrateSampleColumns(connection: DatabaseSync): void {
+  connection.exec('BEGIN IMMEDIATE');
+  try {
+    if (!functionStatsColumns(connection).has('sample_rate')) {
+      connection.exec('ALTER TABLE function_stats ADD COLUMN sample_rate REAL NOT NULL DEFAULT 1');
+    }
+    if (!functionStatsColumns(connection).has('sampled_calls')) {
+      connection.exec('ALTER TABLE function_stats ADD COLUMN sampled_calls INTEGER NOT NULL DEFAULT 0');
+    }
+    connection.exec('COMMIT');
+  } catch (error) {
+    try { connection.exec('ROLLBACK'); } catch { }
+    throw error;
+  }
+}
 
 export function openDiagnosticDatabase(
   databasePath: string,
@@ -220,6 +242,7 @@ export function openDiagnosticDatabase(
   const connection = new DatabaseSync(resolved);
   connection.exec('PRAGMA busy_timeout = 30000;');
   connection.exec(SCHEMA);
+  migrateSampleColumns(connection);
   return new DiagnosticDatabase(connection, resolved, config);
 }
 
@@ -345,11 +368,10 @@ export class SqliteDiagnosticQuery implements DiagnosticQueryPort {
       clauses.push('component = ?');
       params.push(filter.component);
     }
-    const limit = Number.isSafeInteger(filter.limit) && (filter.limit ?? 0) > 0 ? filter.limit as number : 1_000;
+    const limit = Number.isSafeInteger(filter.limit) && (filter.limit ?? 0) > 0 ? filter.limit as number : undefined;
     const where = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
-    const rows = this.database.connection.prepare(
-      `SELECT payload FROM diagnostic_events${where} ORDER BY epoch_ms ASC, id ASC LIMIT ?`,
-    ).all(...params, limit) as Array<{ payload: string }>;
+    const sql = `SELECT payload FROM diagnostic_events${where} ORDER BY epoch_ms ASC, id ASC${limit === undefined ? '' : ' LIMIT ?'}`;
+    const rows = this.database.connection.prepare(sql).all(...params, ...(limit === undefined ? [] : [limit])) as Array<{ payload: string }>;
     return Promise.resolve(rows.map((row) => JSON.parse(row.payload) as DiagnosticEvent));
   }
 
@@ -416,13 +438,14 @@ export class SqliteSnapshotStore implements DiagnosticSnapshotPort {
         Number.isFinite(captured) ? captured : 0, snapshot.status, JSON.stringify(snapshot),
       );
       const insertFunction = this.database.connection.prepare(
-        'INSERT INTO function_stats (captured_at,epoch_ms,service,instance_id,function_id,name,file,line,kind,calls,total_ms,max_ms,async_wall_ms,errors) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO function_stats (captured_at,epoch_ms,service,instance_id,function_id,name,file,line,kind,calls,total_ms,max_ms,async_wall_ms,errors,sample_rate,sampled_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       );
       for (const entry of snapshot.functions.entries) {
         insertFunction.run(
           snapshot.capturedAt, Number.isFinite(captured) ? captured : 0, snapshot.service,
           snapshot.instanceId, entry.id, entry.name, entry.file, entry.line, entry.kind,
           entry.calls, entry.totalMs, entry.maxMs, entry.asyncWallMs, entry.errors,
+          entry.sampleRate ?? 1, entry.sampledCalls ?? 0,
         );
       }
       const insertEvent = this.database.connection.prepare(
@@ -705,13 +728,14 @@ export class SqliteDiagnosticsStore {
     const epoch = Date.parse(capturedAt);
     return this.database.transaction(() => {
       const insert = this.database.connection.prepare(
-        'INSERT INTO function_stats (captured_at,epoch_ms,service,instance_id,function_id,name,file,line,kind,calls,total_ms,max_ms,async_wall_ms,errors) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO function_stats (captured_at,epoch_ms,service,instance_id,function_id,name,file,line,kind,calls,total_ms,max_ms,async_wall_ms,errors,sample_rate,sampled_calls) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       );
       for (const entry of functions.entries) {
         insert.run(
           capturedAt, Number.isFinite(epoch) ? epoch : 0, service, instanceId, entry.id,
           entry.name, entry.file, entry.line, entry.kind, entry.calls, entry.totalMs,
           entry.maxMs, entry.asyncWallMs, entry.errors,
+          entry.sampleRate ?? 1, entry.sampledCalls ?? 0,
         );
       }
       return functions.entries.length;
@@ -797,13 +821,11 @@ export class SqliteDiagnosticsStore {
       const tables = ['diagnostic_events', 'tool_history', 'relay_audit', 'trace_stages', 'trace_runs', 'function_stats', 'snapshots'];
       this.database.transaction(() => {
         for (const table of tables) {
-          let guard = 0;
-          while (this.database.count(table) > 0 && databaseSize(this.database.path) > capBytes && guard < 1_000) {
-            this.database.connection.prepare(
-              `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} ORDER BY epoch_ms ASC, rowid ASC LIMIT 200)`,
-            ).run();
-            guard += 1;
-          }
+          const half = Math.floor(this.database.count(table) / 2);
+          if (half <= 0) continue;
+          this.database.connection.prepare(
+            `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} ORDER BY epoch_ms ASC, rowid ASC LIMIT ?)`,
+          ).run(half);
         }
       });
       this.database.connection.exec('VACUUM');

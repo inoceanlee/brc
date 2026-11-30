@@ -1,3 +1,5 @@
+import { FUNCTION_HIGH_FREQUENCY_CALLS, FUNCTION_SAMPLE_EVERY } from '../../config/core/settings.js';
+
 export type FunctionKind = 'sync' | 'async';
 
 export interface FunctionTimingEntry {
@@ -7,6 +9,8 @@ export interface FunctionTimingEntry {
   line: number;
   kind: FunctionKind;
   calls: number;
+  sampledCalls: number;
+  sampleRate: number;
   totalMs: number;
   maxMs: number;
   asyncWallMs: number;
@@ -29,10 +33,16 @@ export interface FunctionDescriptor {
   kind: FunctionKind;
 }
 
+export interface FunctionSamplePolicy {
+  highFrequencyCalls: number;
+  sampleEvery: number;
+}
+
 export interface FunctionTimingOptions {
   maxEntries?: number;
   clock?: () => number;
   describe?: (id: string) => FunctionDescriptor | undefined;
+  samplePolicy?: Partial<FunctionSamplePolicy>;
 }
 
 export interface FunctionTimingToken {
@@ -40,13 +50,16 @@ export interface FunctionTimingToken {
   readonly root: boolean;
   readonly started: number;
   readonly kind: FunctionKind;
+  readonly sampled: boolean;
 }
 
 export const DEFAULT_MAX_FUNCTION_ENTRIES = 2_000;
 
 interface Aggregate {
   calls: number;
-  totalMs: number;
+  sampledCalls: number;
+  rootCalls: number;
+  measuredMs: number;
   maxMs: number;
   asyncWallMs: number;
   errors: number;
@@ -86,6 +99,8 @@ export class FunctionTiming {
   private readonly maxEntries: number;
   private readonly clock: () => number;
   private readonly describe?: (id: string) => FunctionDescriptor | undefined;
+  private readonly highFrequencyCalls: number;
+  private readonly sampleEvery: number;
   private droppedIds = 0;
   private totalCalls = 0;
 
@@ -93,6 +108,13 @@ export class FunctionTiming {
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_FUNCTION_ENTRIES;
     this.clock = options.clock ?? (() => performance.now());
     this.describe = options.describe;
+    this.highFrequencyCalls = options.samplePolicy?.highFrequencyCalls ?? FUNCTION_HIGH_FREQUENCY_CALLS;
+    this.sampleEvery = options.samplePolicy?.sampleEvery ?? FUNCTION_SAMPLE_EVERY;
+  }
+
+  private shouldSample(calls: number): boolean {
+    if (calls <= this.highFrequencyCalls) return true;
+    return (calls - this.highFrequencyCalls) % this.sampleEvery === 0;
   }
 
   begin(id: string, kind: FunctionKind = 'sync'): FunctionTimingToken | undefined {
@@ -102,15 +124,24 @@ export class FunctionTiming {
         this.droppedIds += 1;
         return undefined;
       }
-      aggregate = { calls: 0, totalMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
+      aggregate = { calls: 0, sampledCalls: 0, rootCalls: 0, measuredMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
       this.aggregates.set(id, aggregate);
     }
     const tokens = this.active.get(id) ?? new Set<FunctionTimingToken>();
-    const token: FunctionTimingToken = { id, root: tokens.size === 0, started: this.clock(), kind };
+    aggregate.calls += 1;
+    const sampled = this.shouldSample(aggregate.calls);
+    const root = tokens.size === 0;
+    if (root) aggregate.rootCalls += 1;
+    const token: FunctionTimingToken = {
+      id,
+      root,
+      started: sampled ? this.clock() : 0,
+      kind,
+      sampled,
+    };
     tokens.add(token);
     this.active.set(id, tokens);
     this.totalCalls += 1;
-    aggregate.calls += 1;
     return token;
   }
 
@@ -129,9 +160,10 @@ export class FunctionTiming {
         this.failures.set(token.id, describeFailure(token.id, error));
       }
     }
-    if (!token.root) return;
+    if (!token.root || !token.sampled) return;
     const duration = Math.max(0, this.clock() - token.started);
-    aggregate.totalMs += duration;
+    aggregate.sampledCalls += 1;
+    aggregate.measuredMs += duration;
     if (duration > aggregate.maxMs) aggregate.maxMs = duration;
     if (token.kind === 'async') aggregate.asyncWallMs += duration;
   }
@@ -149,6 +181,11 @@ export class FunctionTiming {
         line: 0,
         kind: 'sync' as const,
       };
+      const sampleRate = aggregate.calls > this.highFrequencyCalls ? 1 / this.sampleEvery : 1;
+      const estimate = sampleRate === 1 || aggregate.sampledCalls === 0
+        ? 1 : aggregate.rootCalls / aggregate.sampledCalls;
+      const totalMs = aggregate.measuredMs * estimate;
+      const asyncWallMs = aggregate.asyncWallMs * estimate;
       entries.push({
         id,
         name: descriptor.name,
@@ -156,9 +193,11 @@ export class FunctionTiming {
         line: descriptor.line,
         kind: descriptor.kind,
         calls: aggregate.calls,
-        totalMs: Math.round(aggregate.totalMs * 1000) / 1000,
+        sampledCalls: aggregate.sampledCalls,
+        sampleRate,
+        totalMs: Math.round(totalMs * 1000) / 1000,
         maxMs: Math.round(aggregate.maxMs * 1000) / 1000,
-        asyncWallMs: Math.round(aggregate.asyncWallMs * 1000) / 1000,
+        asyncWallMs: Math.round(asyncWallMs * 1000) / 1000,
         errors: aggregate.errors,
       });
     }
@@ -182,11 +221,12 @@ export class FunctionTiming {
         this.droppedIds += 1;
         return;
       }
-      aggregate = { calls: 0, totalMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
+      aggregate = { calls: 0, sampledCalls: 0, rootCalls: 0, measuredMs: 0, maxMs: 0, asyncWallMs: 0, errors: 0 };
       this.aggregates.set(record.id, aggregate);
     }
     aggregate.calls += 1;
     this.totalCalls += 1;
+    if (record.root) aggregate.rootCalls += 1;
     if (record.failed) {
       aggregate.errors += 1;
       if (!this.failures.has(record.id)) {
@@ -194,7 +234,8 @@ export class FunctionTiming {
       }
     }
     if (!record.root) return;
-    aggregate.totalMs += record.durationMs;
+    aggregate.sampledCalls += 1;
+    aggregate.measuredMs += record.durationMs;
     if (record.durationMs > aggregate.maxMs) aggregate.maxMs = record.durationMs;
     if (record.kind === 'async') aggregate.asyncWallMs += record.durationMs;
   }

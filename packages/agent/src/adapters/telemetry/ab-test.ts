@@ -1,3 +1,4 @@
+import { hashCode, selectWeightedVariant } from '../../core/experiments/index.js';
 import type { AgentConfigManager } from '../storage/config-manager.js';
 import type { FeatureFlagManager } from '../network/feature-flags.js';
 
@@ -72,25 +73,7 @@ async function getVariant(experimentName: string): Promise<string | null> {
   const hash = hashCode(clientId + experimentName);
 
 
-  const totalWeight = experiment.variants.reduce((sum, v) => sum + v.weight, 0);
-
-  let variant: string;
-  if (totalWeight > 0) {
-    const roll = hash % totalWeight;
-    let cumulative = 0;
-    variant = experiment.variants[0].name; 
-    for (const v of experiment.variants) {
-      cumulative += v.weight;
-      if (roll < cumulative) {
-        variant = v.name;
-        break;
-      }
-    }
-  } else {
-
-    const index = hash % experiment.variants.length;
-    variant = experiment.variants[index].name;
-  }
+  const variant = selectWeightedVariant(experiment.variants, hash) ?? experiment.variants[0].name;
 
   await configManager.setValue(configKey, variant);
   variantCache[experimentName] = variant;
@@ -138,14 +121,6 @@ async function getABTestAssignments(): Promise<Record<string, string>> {
   return assignments;
 }
 
-function hashCode(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = ((hash << 5) - hash) + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
-}
 
 return { getABTestVariant, hasFeature, getABTestAssignments };
 }

@@ -1,4 +1,4 @@
-import { resolveSettings, type BrcSettings } from 'brc-shared';
+import { normalizePublicUrl, resolveSettings, type BrcSettings } from 'brc-shared';
 import { DEFAULT_ADMIN_USER } from '../../core/auth/policy.js';
 
 export const DEFAULT_LOGIN_MAX_FAILS = 5;
@@ -40,7 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
   return {
     port,
     host: env.HOST ?? '127.0.0.1',
-    publicUrl: (publicUrl || `http://127.0.0.1:${port}`).replace(/\/$/, ''),
+    publicUrl: normalizePublicUrl(publicUrl || `http://127.0.0.1:${port}`),
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     dbFile: env.BRC_DB ?? 'data/relay.sqlite',
     sessionSecret: env.BRC_SESSION_SECRET ?? '',

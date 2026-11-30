@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { SqliteStore } from '../packages/relay/dist/adapters/storage/sqlite.js';
+import { parseDurationMs } from '../packages/shared/dist/index.js';
 
 const cliEntry = fileURLToPath(new URL('../packages/cli/dist/cli.js', import.meta.url));
 const cliUrl = JSON.stringify(pathToFileURL(cliEntry).href);
@@ -52,7 +53,17 @@ test('no arguments show status summary and command help', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /BRC unified CLI/);
-  assert.match(result.stdout, /brc status/);
+  assert.match(result.stdout, /status \[--json\]/);
+});
+
+test('duration parsing accepts millisecond, second, minute, and bare millisecond values', () => {
+  assert.equal(parseDurationMs('500ms'), 500);
+  assert.equal(parseDurationMs('15s'), 15000);
+  assert.equal(parseDurationMs('2m'), 120000);
+  assert.equal(parseDurationMs('750'), 750);
+  for (const value of ['0', '0ms', 'abc', '1h', '-5s', '1.5s']) {
+    assert.throws(() => parseDurationMs(value), /ms, s, or m/);
+  }
 });
 
 test('help explains package-only removal and full uninstall', () => {
@@ -61,6 +72,50 @@ test('help explains package-only removal and full uninstall', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /pnpm remove -g @inoceanlee\/brc/);
   assert.match(result.stdout, /brc uninstall/);
+});
+
+test('top-level help orders description, usage, examples, commands, flags, and guidance', () => {
+  const result = runCliProcess(['help']);
+
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.split(/\r?\n/);
+  assert.match(lines[0], /^BRC unified CLI/);
+  const indexOfLine = (prefix) => lines.findIndex((line) => line.startsWith(prefix));
+  const usage = indexOfLine('Usage:');
+  const examples = indexOfLine('Examples:');
+  const commands = indexOfLine('Commands:');
+  const flags = indexOfLine('Global flags:');
+  const guidance = indexOfLine('Run brc help');
+  assert.ok(usage > 0, result.stdout);
+  assert.ok(examples > usage, result.stdout);
+  assert.ok(commands > examples, result.stdout);
+  assert.ok(flags > commands, result.stdout);
+  assert.ok(guidance > flags, result.stdout);
+});
+
+test('top-level help lists commands without a repeated brc prefix and states the default output format', () => {
+  const result = runCliProcess(['help']);
+
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.split(/\r?\n/);
+  const commandRows = lines
+    .slice(lines.indexOf('Commands:') + 1, lines.indexOf('Global flags:'))
+    .filter((line) => line.trim());
+  assert.ok(commandRows.length >= 14, result.stdout);
+  for (const row of commandRows) assert.doesNotMatch(row, /^\s*brc\s/);
+  const outputFlag = lines.find((line) => line.includes('--output <table|plain|json|yaml>'));
+  assert.ok(outputFlag, result.stdout);
+  assert.match(outputFlag, /default: table/);
+});
+
+test('unknown config subcommands and flags return usage errors with suggestions', () => {
+  const subcommand = runCliProcess(['config', 'shwo']);
+  assert.equal(subcommand.status, 2, subcommand.stderr);
+  assert.match(subcommand.stderr, /Did you mean "show"\?/);
+
+  const flag = runCliProcess(['start', '--timng']);
+  assert.equal(flag.status, 2, flag.stderr);
+  assert.match(flag.stderr, /Did you mean "--timing"\?/);
 });
 
 test('help and invalid arguments do not initialize configuration', async (t) => {

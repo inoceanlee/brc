@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseCommand } from '../packages/cli/dist/commands/parser.js';
+import { normalizeGlobalOptions } from '../packages/cli/dist/commands/options.js';
 
 const tempRoot = realpathSync.native(tmpdir());
 
@@ -114,13 +115,12 @@ test('stop JSON emits one result and no human status line', async (t) => {
   assert.equal(data.status, 'success');
   assert.doesNotMatch(result.stdout, /services stopped\./);
 });
-test('unsupported preview never mutates local data', async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), 'brc-no-preview-'));
+test('clean preview never mutates local data', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'brc-clean-preview-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const result = invokeWithRoot(['clean', '--preview'], root);
-  assert.equal(result.status, 2, result.stderr);
-  assert.equal(result.stdout, '');
-  assert.match(result.stderr, /preview/i);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /preview/);
 });
 
 test('offline Traefik update fails before querying remote metadata', async (t) => {
@@ -171,7 +171,7 @@ test('DO_NOT_TRACK is inherited by all managed child processes', async () => {
   assert.equal(services.every((service) => service.env.DO_NOT_TRACK === '1'), true);
 });
 
-test('offline update and unsupported write previews fail before side effects', () => {
+test('offline update fails before side effects while uninstall preview succeeds', () => {
   const offline = invoke(['update', 'traefik', '--offline', '--json']);
   assert.equal(offline.status, 2);
   assert.equal(offline.stdout, '');
@@ -179,10 +179,8 @@ test('offline update and unsupported write previews fail before side effects', (
   assert.match(offlineError.message, /--offline prevents remote queries|release lookup/i);
 
   const preview = invoke(['uninstall', '--confirm', 'root', '--yes', '--preview', '--json']);
-  assert.equal(preview.status, 2);
-  assert.equal(preview.stdout, '');
-  const previewError = JSON.parse(preview.stderr.trim()).error;
-  assert.match(previewError.message, /preview is unsupported/i);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout.trim()).preview, true);
 });
 
 test('top-level help documents the implemented global CLI contract', () => {
@@ -191,4 +189,26 @@ test('top-level help documents the implemented global CLI contract', () => {
   for (const flag of ['--output', '--timeout', '--offline', '--no-telemetry', '--preview', '--interactive', '--no-color', '--debug']) {
     assert.match(result.stdout, new RegExp(flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
+});
+
+test('option terminator preserves flag-like values as positional arguments', () => {
+  const normalized = normalizeGlobalOptions(['config', 'set', 'proxy.rate.average', '--', '--quiet']);
+  assert.equal(normalized.quiet, false);
+  assert.deepEqual(normalized.args, ['config', 'set', 'proxy.rate.average', '--quiet']);
+  assert.throws(
+    () => parseCommand(['config', 'set', 'proxy.rate.average', '--', '--quiet']),
+    /must be a number/,
+  );
+  const parsed = parseCommand(['config', 'set', 'agent.defaultShell', '--', '--quiet']);
+  assert.deepEqual(parsed.args, ['set', 'agent.defaultShell', '--quiet']);
+  assert.equal(parsed.quiet, false);
+});
+
+test('unknown config subcommands and flags suggest the nearest name', () => {
+  assert.throws(() => parseCommand(['config', 'shwo']), /Did you mean "show"\?/);
+  assert.throws(() => parseCommand(['config', 'show', '--jsn']), /Did you mean "--json"\?/);
+  assert.throws(
+    () => parseCommand(['start', '--timng']),
+    (error) => error.exitCode === 2 && /Did you mean "--timing"\?/.test(error.message),
+  );
 });

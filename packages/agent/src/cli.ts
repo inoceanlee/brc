@@ -259,14 +259,14 @@ async function run(): Promise<CliResult | null> {
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
 try {
   const result = await run();
-  if (result) process.exitCode = renderCliResult(result, { format, quiet, verbose, stringifyYaml: yaml }, {
+  if (result) process.exitCode = renderCliResult(result, { format, quiet, verbose, width: process.stdout.columns || 80, stringifyYaml: yaml }, {
     stdout: (data) => process.stdout.write(data),
     stderr: (data) => process.stderr.write(data),
   });
 } catch (error) {
   const primary = error instanceof AggregateError && error.cause ? error.cause : error;
   const result = cliFailure(toCliError(primary, sanitizeError(error instanceof Error ? error.message : String(error))));
-  process.exitCode = renderCliResult(result, { format, quiet, verbose, stringifyYaml: yaml }, {
+  process.exitCode = renderCliResult(result, { format, quiet, verbose, width: process.stdout.columns || 80, stringifyYaml: yaml }, {
     stdout: (data) => process.stdout.write(data),
     stderr: (data) => process.stderr.write(data),
   });

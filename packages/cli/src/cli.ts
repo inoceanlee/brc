@@ -90,6 +90,7 @@ const READ_ONLY_CONFIG_ACTIONS = new Set(['show', 'get', 'path']);
 
 function isReadOnlyCommand(parsed: ParsedCommand | undefined): boolean {
   if (!parsed) return true;
+  if (parsed.preview) return true;
   switch (parsed.name) {
     case 'help':
     case 'version':
@@ -153,6 +154,7 @@ function renderOutput(result: CliResult, parsed: ParsedCommand, deps: CliDepende
     format: parsed.output,
     quiet: parsed.quiet,
     verbose: parsed.verbose,
+    width: process.stdout.columns || 80,
     stringifyYaml: (value) => yaml.safeDump(value),
   }, {
     stdout: (value) => deps.write(value.trimEnd()),
@@ -195,7 +197,7 @@ function renderFailure(error: unknown, parsed: ParsedCommand | undefined, format
     retryable: exitCode === 1,
     ...(details ? { details } : {}),
   });
-  return renderCliResult(failure, { format, verbose: parsed?.verbose, quiet: parsed?.quiet }, {
+  return renderCliResult(failure, { format, verbose: parsed?.verbose, quiet: parsed?.quiet, width: process.stdout.columns || 80 }, {
     stdout: deps.write,
     stderr: (value) => deps.writeError(value.trimEnd()),
   });
@@ -207,7 +209,7 @@ async function dispatch(
   clean: () => Promise<void | CleanupReport>,
   skipAutomaticCleanup: () => void,
 ): Promise<number> {
-  if (parsed.preview && ['setup', 'start', 'stop', 'restart', 'uninstall', 'clean'].includes(parsed.name)) {
+  if (parsed.preview && ['setup', 'start', 'stop', 'restart'].includes(parsed.name)) {
     throw new UsageError(`--preview is unsupported for brc ${parsed.name}; no changes were made.`);
   }
   if (parsed.offline && parsed.name === 'update') {
@@ -299,7 +301,18 @@ async function dispatch(
       return completeCommand(await deps.commands.config(parsed.args, { json: parsed.json, preview: parsed.preview, signal: deps.signal }), parsed, deps);
     case 'update':
       return completeCommand(await deps.commands.updateTraefik(deps.signal), parsed, deps);
-    case 'clean':
+    case 'clean': {
+      if (parsed.preview) {
+        skipAutomaticCleanup();
+        const dataDir = deps.paths.data;
+        let entries: string[] = [];
+        try { entries = readdirSync(dataDir); } catch { }
+        return renderOutput(cliSuccess({
+          command: 'clean', preview: true,
+          changes: entries.map((name) => ({ action: 'remove', target: name })),
+          summary: { remove: entries.length },
+        }), parsed, deps);
+      }
       skipAutomaticCleanup();
       const report = await clean();
       if (report?.failures.length) {
@@ -307,7 +320,22 @@ async function dispatch(
           run: 'brc clean', retryable: true, details: report }), parsed, deps);
       }
       return renderOutput(cliSuccess({ command: 'clean', status: 'success', ...report }), parsed, deps);
-    case 'uninstall':
+    }
+    case 'uninstall': {
+      if (parsed.preview) {
+        skipAutomaticCleanup();
+        const changes = [
+          { action: 'stop', target: 'relay, traefik, agent services' },
+          { action: 'remove', target: deps.paths.data },
+          { action: 'remove', target: deps.paths.config },
+          { action: 'remove', target: 'saved credentials and relay identity database' },
+          { action: 'remove', target: 'global brc package' },
+        ];
+        return renderOutput(cliSuccess({
+          command: 'uninstall', preview: true, changes,
+          summary: { remove: 4, stop: 1 },
+        }), parsed, deps);
+      }
       skipAutomaticCleanup();
       return completeCommand(await deps.commands.uninstall({
         yes: parsed.args.includes('--yes') || parsed.args.includes('-y'),
@@ -315,6 +343,7 @@ async function dispatch(
         structuredOutput: parsed.output !== 'table',
         signal: deps.signal,
       }, async () => { await clean(); }), parsed, deps);
+    }
     default:
       throw new UsageError(`Unknown command: ${parsed.name}. Run brc help for usage.`);
   }
@@ -582,8 +611,11 @@ async function main(): Promise<void> {
   });
   const settings = settingsManager.snapshot();
   lifecycleLock.updateWaitSettings({ waitMs: settings.runtime.lockWaitMs, pollMs: settings.runtime.lockPollMs });
+  const diagnosticsEnabled = settings.diagnostics.enabled
+    && parsed?.name !== 'uninstall'
+    && !(isReadOnlyCommand(parsed) && parsed?.name !== 'diagnose');
   const diagnostics = await createProcessDiagnostics(
-    'cli', String(process.pid), settings, paths, settings.diagnostics.enabled && parsed?.name !== 'uninstall',
+    'cli', String(process.pid), settings, paths, diagnosticsEnabled,
   );
   const processes = new ProcessManager(paths, {
     startupTimeoutMs: settings.runtime.startupTimeoutMs,
@@ -820,6 +852,7 @@ async function entry(): Promise<void> {
           instanceId,
           runtimeDirectory: paths.runtime,
           intervalMs: settings.diagnostics.resourceSampleMs,
+          snapshotIntervalMs: settings.diagnostics.resourceSnapshotMs,
           snapshots,
           onError: (error) => diagnostics.log('Traefik binary resource sample failed.', {
             level: 'warn',

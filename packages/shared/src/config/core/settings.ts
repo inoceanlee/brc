@@ -8,6 +8,9 @@ export const RESOURCE_SAMPLE_INTERVAL_MIN_MS = 100;
 export const RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS = 1_000;
 export const RESOURCE_SAMPLE_INTERVAL_MAX_MS = 60_000;
 export const DIAGNOSTIC_SINGLE_SAMPLE_MAX_MS = 1_000;
+export const FUNCTION_HIGH_FREQUENCY_CALLS = 1_000;
+export const FUNCTION_SAMPLE_EVERY = 16;
+export const FUNCTION_SAMPLE_RATE = 1 / FUNCTION_SAMPLE_EVERY;
 
 export const SNAPSHOT_STALE_MULTIPLIER = 3;
 export const SNAPSHOT_STALE_MIN_MS = 60_000;
@@ -22,6 +25,9 @@ export function snapshotStaleAfterMs(functionSnapshotMs: number): number {
 export const FUNCTION_SNAPSHOT_MIN_MS = 1_000;
 export const FUNCTION_SNAPSHOT_DEFAULT_MS = 10_000;
 export const FUNCTION_SNAPSHOT_MAX_MS = 3_600_000;
+export const RESOURCE_SNAPSHOT_INTERVAL_MIN_MS = FUNCTION_SNAPSHOT_MIN_MS;
+export const RESOURCE_SNAPSHOT_INTERVAL_DEFAULT_MS = FUNCTION_SNAPSHOT_DEFAULT_MS;
+export const RESOURCE_SNAPSHOT_INTERVAL_MAX_MS = FUNCTION_SNAPSHOT_MAX_MS;
 
 export const DEFAULT_AGENT_FILE_READ_LINE_LIMIT = 1_000;
 export const DEFAULT_AGENT_FILE_WRITE_LINE_LIMIT = 50;
@@ -51,6 +57,7 @@ export interface BrcSettings {
   diagnostics: {
     enabled: boolean;
     resourceSampleMs: number;
+    resourceSnapshotMs: number;
     functionSnapshotMs: number;
     maxRecordBytes: number;
     retentionDays: number;
@@ -90,6 +97,7 @@ export interface BrcSettingValues {
   'logs.rotateMiB': number;
   'diagnostics.enabled': boolean;
   'diagnostics.resourceSampleMs': number;
+  'diagnostics.resourceSnapshotMs': number;
   'diagnostics.functionSnapshotMs': number;
   'diagnostics.maxRecordBytes': number;
   'diagnostics.retentionDays': number;
@@ -128,6 +136,7 @@ export const BRC_SETTING_KEYS = [
   'logs.rotateMiB',
   'diagnostics.enabled',
   'diagnostics.resourceSampleMs',
+  'diagnostics.resourceSnapshotMs',
   'diagnostics.functionSnapshotMs',
   'diagnostics.maxRecordBytes',
   'diagnostics.retentionDays',
@@ -160,6 +169,7 @@ export const SETTING_ENVIRONMENT_KEYS: Readonly<Record<BrcSettingKey, string>> =
   'logs.rotateMiB': 'BRC_LOG_ROTATE_MIB',
   'diagnostics.enabled': 'BRC_DIAGNOSTICS_ENABLED',
   'diagnostics.resourceSampleMs': 'BRC_DIAGNOSTICS_RESOURCE_SAMPLE_MS',
+  'diagnostics.resourceSnapshotMs': 'BRC_DIAGNOSTICS_RESOURCE_SNAPSHOT_MS',
   'diagnostics.functionSnapshotMs': 'BRC_DIAGNOSTICS_FUNCTION_SNAPSHOT_MS',
   'diagnostics.maxRecordBytes': 'BRC_DIAGNOSTICS_MAX_RECORD_BYTES',
   'diagnostics.retentionDays': 'BRC_DIAGNOSTICS_RETENTION_DAYS',
@@ -183,10 +193,14 @@ export const IDENTITY_INSPECTION_RETRY_COUNT = 1;
 export const TRAEFIK_RELEASE_LOOKUP_ATTEMPTS = 2;
 export const TRAEFIK_RELEASE_RETRY_DELAY_MS = 1_000;
 
+export function normalizePublicUrl(value: string): string {
+  return value.trim().replace(/\/+$/, '');
+}
+
 export function resolvePublicUrl(settings: BrcSettings): string {
   const configured = settings.services.publicUrl?.trim();
   const fallback = `http://127.0.0.1:${settings.services.proxyPort}`;
-  return (configured || fallback).replace(/\/+$/, '');
+  return normalizePublicUrl(configured || fallback);
 }
 
 export const DEFAULT_SETTINGS: Readonly<BrcSettings> = Object.freeze({
@@ -200,6 +214,7 @@ export const DEFAULT_SETTINGS: Readonly<BrcSettings> = Object.freeze({
   diagnostics: Object.freeze({
     enabled: true,
     resourceSampleMs: RESOURCE_SAMPLE_INTERVAL_DEFAULT_MS,
+    resourceSnapshotMs: RESOURCE_SNAPSHOT_INTERVAL_DEFAULT_MS,
     functionSnapshotMs: FUNCTION_SNAPSHOT_DEFAULT_MS,
     maxRecordBytes: 65_536,
     retentionDays: 7,
@@ -317,6 +332,10 @@ function validateSettingValue(key: BrcSettingKey, value: unknown): number | stri
   if (key === 'diagnostics.resourceSampleMs'
       && (value < RESOURCE_SAMPLE_INTERVAL_MIN_MS || value > RESOURCE_SAMPLE_INTERVAL_MAX_MS)) {
     throw new Error(`diagnostics.resourceSampleMs must be between ${RESOURCE_SAMPLE_INTERVAL_MIN_MS} and ${RESOURCE_SAMPLE_INTERVAL_MAX_MS}.`);
+  }
+  if (key === 'diagnostics.resourceSnapshotMs'
+      && (value < RESOURCE_SNAPSHOT_INTERVAL_MIN_MS || value > RESOURCE_SNAPSHOT_INTERVAL_MAX_MS)) {
+    throw new Error(`diagnostics.resourceSnapshotMs must be between ${RESOURCE_SNAPSHOT_INTERVAL_MIN_MS} and ${RESOURCE_SNAPSHOT_INTERVAL_MAX_MS}.`);
   }
   if (key === 'diagnostics.functionSnapshotMs'
       && (value < FUNCTION_SNAPSHOT_MIN_MS || value > FUNCTION_SNAPSHOT_MAX_MS)) {

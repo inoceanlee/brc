@@ -14,7 +14,7 @@ import { LockStore } from '../packages/cli/dist/adapters/storage/lock-store.js';
 import { AgentConfigManager } from '../packages/agent/dist/adapters/storage/config-manager.js';
 import { resolveAgentPaths } from '../packages/agent/dist/adapters/storage/agent-paths.js';
 import { ConfigStorage } from '../packages/agent/dist/adapters/storage/config-storage.js';
-import { BRC_SETTING_KEYS, FileSettingsLock, YamlSettingsStore, resolveSettings } from '../packages/shared/dist/index.js';
+import { BRC_SETTING_KEYS, FileSettingsLock, YamlSettingsStore, createYamlSettingsCodec, resolveSettings } from '../packages/shared/dist/index.js';
 
 function LifecycleLock(paths, options) {
   return new LifecycleLockImpl(paths, new LockStore(paths), options);
@@ -22,6 +22,21 @@ function LifecycleLock(paths, options) {
 
 const require = createRequire(new URL('../packages/agent/package.json', import.meta.url));
 const yaml = require('js-yaml');
+
+test('shared YAML codec round-trips settings with original key names', () => {
+  const codec = createYamlSettingsCodec();
+  const sharedDirectories = ['C:\\workspace'];
+  const source = {
+    version: 1,
+    agent: { allowedDirectories: sharedDirectories, fileWriteLineLimit: 44 },
+    proxy: { rate: { average: 20 } },
+  };
+  const text = codec.stringify(source);
+  assert.equal(typeof text, 'string');
+  assert.deepEqual(codec.parse(text), source);
+  assert.equal(text.includes('&'), false);
+  assert.equal(text.includes('*'), false);
+});
 
 test('Agent writes keep the shared last-good config current for CLI rollback', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'brc-cross-config-'));

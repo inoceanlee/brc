@@ -1,4 +1,4 @@
-import { clearProgressLine, progressFrame } from 'brc-shared';
+import { clearProgressLine, displayWidth, PROGRESS_REFRESH_INTERVAL_MS, progressFrame } from 'brc-shared';
 import type { TraefikProgressEvent } from '../traefik/manager.js';
 
 const MAX_PENDING_STAGE_LINES = 64;
@@ -22,6 +22,7 @@ export class TraefikProgress {
   private completed?: number;
   private total?: number;
   private frame = 0;
+  private renderedWidth = 0;
   private failed = false;
   private interrupted = false;
   private blocked = false;
@@ -61,7 +62,7 @@ export class TraefikProgress {
           this.write(`Traefik ${event.operation}: ${event.stage}\n`);
           return;
         }
-        this.timer = setInterval(() => this.render(), 120);
+        this.timer = setInterval(() => this.render(), PROGRESS_REFRESH_INTERVAL_MS);
         this.timer.unref();
         this.render();
       }
@@ -89,7 +90,8 @@ export class TraefikProgress {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;
-      this.write(clearProgressLine(this.color));
+      this.write(clearProgressLine(this.color, this.renderedWidth) + (this.color ? '' : '\r'));
+      this.renderedWidth = 0;
     }
     this.current = undefined;
     this.percent = undefined;
@@ -121,7 +123,9 @@ export class TraefikProgress {
     const spinner = progressFrame(this.frame++);
     const count = this.total === undefined ? '' : ` ${this.completed}/${this.total}`;
     const percent = this.percent === undefined ? '' : ` ${this.percent}%`;
-    this.write(`${clearProgressLine(this.color)}${spinner} Traefik ${this.current.operation}: ${this.current.stage}${count}${percent}`);
+    const line = `${spinner} Traefik ${this.current.operation}: ${this.current.stage}${count}${percent}`;
+    this.write(`${clearProgressLine(this.color, this.renderedWidth)}${this.color ? '' : '\r'}${line}`);
+    this.renderedWidth = displayWidth(line);
   }
 
   private write(text: string): void {
