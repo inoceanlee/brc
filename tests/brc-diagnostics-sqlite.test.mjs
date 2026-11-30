@@ -14,6 +14,7 @@ import {
   SqliteSnapshotStore,
   SqliteToolHistoryStore,
   diagnosticsRetentionConfig,
+  openDiagnosticDatabase,
   resolveDiagnosticsDbPath,
 } from '../packages/shared/dist/diagnostics/adapters/sqlite-log.js';
 
@@ -201,4 +202,40 @@ test('database path resolver uses data directory and environment override', () =
   assert.equal(resolveDiagnosticsDbPath(dataDirectory), path.join(dataDirectory, DIAGNOSTICS_DB_FILENAME));
   const override = path.join(os.tmpdir(), 'custom-diagnostics.sqlite');
   assert.equal(resolveDiagnosticsDbPath(dataDirectory, { BRC_DIAGNOSTICS_DB: override }), override);
+});
+
+test('legacy diagnostic database gains sample columns with full-sample defaults', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-sqlite-migrate-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, DIAGNOSTICS_DB_FILENAME);
+  const legacy = new DatabaseSync(databasePath);
+  legacy.exec(`
+    CREATE TABLE function_stats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, captured_at TEXT NOT NULL, epoch_ms INTEGER NOT NULL,
+      service TEXT NOT NULL, instance_id TEXT NOT NULL, function_id TEXT NOT NULL, name TEXT NOT NULL,
+      file TEXT NOT NULL, line INTEGER NOT NULL, kind TEXT NOT NULL, calls INTEGER NOT NULL,
+      total_ms REAL NOT NULL, max_ms REAL NOT NULL, async_wall_ms REAL NOT NULL, errors INTEGER NOT NULL
+    );
+  `);
+  legacy.prepare(
+    'INSERT INTO function_stats (captured_at,epoch_ms,service,instance_id,function_id,name,file,line,kind,calls,total_ms,max_ms,async_wall_ms,errors) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  ).run(new Date().toISOString(), Date.now(), 'cli', 'main', 'legacy', 'legacy', 'x.ts', 1, 'sync', 5, 10, 4, 10, 0);
+  legacy.close();
+  const database = openDiagnosticDatabase(databasePath);
+  const columns = database.connection.prepare('PRAGMA table_info(function_stats)').all();
+  assert.ok(columns.some((column) => column.name === 'sample_rate'));
+  assert.ok(columns.some((column) => column.name === 'sampled_calls'));
+  const row = database.connection.prepare('SELECT sample_rate, sampled_calls FROM function_stats').get();
+  assert.equal(row.sample_rate, 1);
+  assert.equal(row.sampled_calls, 0);
+  database.close();
+});
+
+test('log query returns all rows by default and honors explicit limit', async (t) => {
+  const { store } = await makeStore(t);
+  for (let index = 0; index < 1005; index += 1) {
+    await store.log.write({ level: 'info', component: 'cli', source: { file: 'x.ts' }, message: `event ${index}` });
+  }
+  assert.equal((await store.query.query()).length, 1005);
+  assert.equal((await store.query.query({ limit: 7 })).length, 7);
 });
