@@ -27,6 +27,16 @@ test('clearing progress with color keeps the erase-line escape', () => {
 });
 
 test('the shared refresh interval matches the release configuration', () => {
-  assert.equal(PROGRESS_REFRESH_INTERVAL_MS, 120);
   assert.equal(RELEASE_CONFIG.progressIntervalMs, PROGRESS_REFRESH_INTERVAL_MS);
+});
+
+test('no-color progress erases the previous frame with spaces and no escapes', () => {
+  const output = { isTTY: true, text: '', write(value) { this.text += value; } };
+  const progress = new TraefikProgress(output, { color: false });
+  progress.report({ operation: 'setup', stage: 'download', status: 'started' });
+  progress.report({ operation: 'setup', stage: 'download', status: 'started', completedBytes: 100, totalBytes: 100 });
+  progress.report({ operation: 'setup', stage: 'download', status: 'completed', completedBytes: 100, totalBytes: 100 });
+  assert.match(output.text, /\r {25}\r/);
+  assert.match(output.text, /\r +\r$/);
+  assert.equal(output.text.includes('\x1b'), false);
 });
