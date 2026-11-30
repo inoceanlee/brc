@@ -1,3 +1,4 @@
+import { displayWidth } from '../core/display-width.js';
 import type { CliExitCode, CliResult } from '../core/result.js';
 
 export type CliOutputFormat = 'table' | 'plain' | 'json' | 'yaml';
@@ -6,6 +7,7 @@ export interface CliRenderOptions {
   format: CliOutputFormat;
   quiet?: boolean;
   verbose?: boolean;
+  width?: number;
   stringifyYaml?: (data: unknown) => string;
 }
 
@@ -25,18 +27,37 @@ function formatPlain(data: unknown): string {
   }).join('\n');
 }
 
-function formatTable(data: unknown): string {
+function padToWidth(text: string, width: number): string {
+  return text + ' '.repeat(Math.max(0, width - displayWidth(text)));
+}
+
+function displayValue(item: unknown): string {
+  if (item === undefined || item === null || item === '') return '-';
+  return typeof item === 'object' ? JSON.stringify(item) : String(item);
+}
+
+function formatCards(rows: Record<string, unknown>[], keys: string[]): string {
+  return rows.map((row) => {
+    const title = keys[0] ? displayValue(row[keys[0]]) : '';
+    const lines = [title];
+    for (const key of keys.slice(1)) lines.push(`  ${key}: ${displayValue(row[key])}`);
+    return lines.join('\n');
+  }).join('\n\n');
+}
+
+function formatTable(data: unknown, width = 80): string {
   if (!Array.isArray(data) || data.length === 0
     || !data.every((item) => item !== null && typeof item === 'object' && !Array.isArray(item))) {
     return formatPlain(data);
   }
   const rows = data as Record<string, unknown>[];
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))];
-  const value = (item: unknown): string => item === undefined || item === null
-    ? '' : typeof item === 'object' ? JSON.stringify(item) : String(item);
-  const widths = keys.map((key) => Math.max(key.length, ...rows.map((row) => value(row[key]).length)));
-  const header = keys.map((key, index) => key.padEnd(widths[index])).join('  ').trimEnd();
-  const lines = rows.map((row) => keys.map((key, index) => value(row[key]).padEnd(widths[index])).join('  ').trimEnd());
+  const values = rows.map((row) => keys.map((key) => displayValue(row[key])));
+  const widths = keys.map((key, index) => Math.max(displayWidth(key), ...values.map((row) => displayWidth(row[index]))));
+  const totalWidth = widths.reduce((sum, value) => sum + value, 0) + (keys.length - 1) * 2;
+  if (totalWidth > width) return formatCards(rows, keys);
+  const header = keys.map((key, index) => padToWidth(key, widths[index])).join('  ').trimEnd();
+  const lines = values.map((row) => row.map((value, index) => padToWidth(value, widths[index])).join('  ').trimEnd());
   return [header, ...lines].join('\n');
 }
 
@@ -57,10 +78,22 @@ export function renderCliResult(
           run: error.run,
           retryable: error.retryable,
           ...(error.details === undefined ? {} : { details: error.details }),
+          ...(error.location === undefined ? {} : { location: error.location }),
+          ...(error.context === undefined ? {} : { context: error.context }),
         },
       }) + '\n');
     } else {
-      streams.stderr(error.message + '\n' + (error.run ? 'Run: ' + error.run + '\n' : ''));
+      const lines = [
+        `error: ${error.message}`,
+        `  --> ${error.location ?? error.code}`,
+        `   | ${error.context ?? error.code}`,
+        `help: ${error.run}`,
+      ];
+      const details = error.details;
+      const detailStack = details && typeof details === 'object' && 'stack' in details && typeof details.stack === 'string'
+        ? details.stack : '';
+      if (options.verbose && detailStack) lines.push(detailStack);
+      streams.stderr(lines.join('\n') + '\n');
     }
     return error.exitCode;
   }
@@ -74,7 +107,7 @@ export function renderCliResult(
         output = options.stringifyYaml(result.data);
         break;
       case 'plain': output = formatPlain(result.data); break;
-      case 'table': output = formatTable(result.data); break;
+      case 'table': output = formatTable(result.data, options.width); break;
       default: throw new Error('Unsupported CLI output format.');
     }
     if (output) streams.stdout(output.endsWith('\n') ? output : output + '\n');

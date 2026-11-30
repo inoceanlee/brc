@@ -7,6 +7,8 @@ export interface CliError {
   run: string;
   retryable: boolean;
   details?: unknown;
+  location?: string;
+  context?: string;
 }
 
 export interface CliResult<T = unknown> {

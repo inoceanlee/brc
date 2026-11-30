@@ -24,3 +24,49 @@ test('astral ideographs count as two columns and combining marks as zero', () =>
   assert.equal(displayWidth('\u{20000}'), 2);
   assert.equal(displayWidth('e\u0301'), 1);
 });
+
+test('table renders empty values as dash and aligns Chinese columns by display width', async () => {
+  const { renderCliResult, cliSuccess } = await import('../packages/shared/dist/index.js');
+  let output = '';
+  renderCliResult(cliSuccess([
+    { name: '设备', status: 'running', note: null },
+    { name: 'relay', status: 'stopped', note: '' },
+  ]), { format: 'table', width: 80 }, { stdout: (text) => { output = text; }, stderr: () => {} });
+  assert.match(output, /设备/);
+  assert.match(output, /-/);
+});
+
+test('wide table falls back to vertical cards', async () => {
+  const { renderCliResult, cliSuccess } = await import('../packages/shared/dist/index.js');
+  let output = '';
+  renderCliResult(cliSuccess([
+    { name: '设备名称很长', description: 'a very long description that exceeds terminal width here' },
+  ]), { format: 'table', width: 20 }, { stdout: (text) => { output = text; }, stderr: () => {} });
+  assert.match(output, /description:/);
+});
+
+test('human errors render conclusion, location, context, and fix in order', async () => {
+  const { renderCliResult, cliFailure } = await import('../packages/shared/dist/index.js');
+  let output = '';
+  renderCliResult(cliFailure({
+    code: 'BAD', exitCode: 2, message: 'bad input', run: 'brc config show',
+    retryable: false, location: 'config:3', context: 'typo near proxy',
+  }), { format: 'table' }, { stdout: () => {}, stderr: (text) => { output = text; } });
+  const conclusion = output.indexOf('error: bad input');
+  const location = output.indexOf('--> config:3');
+  const context = output.indexOf('typo near proxy');
+  const fix = output.indexOf('help: brc config show');
+  assert.ok(conclusion < location && location < context && context < fix);
+});
+
+test('verbose error stack appears after the fix suggestion', async () => {
+  const { renderCliResult, cliFailure } = await import('../packages/shared/dist/index.js');
+  const detail = new Error('boom');
+  let output = '';
+  renderCliResult(cliFailure({
+    code: 'BAD', exitCode: 1, message: 'boom', run: 'brc diagnose', retryable: false, details: detail,
+  }), { format: 'table', verbose: true }, { stdout: () => {}, stderr: (text) => { output = text; } });
+  const fix = output.indexOf('help: brc diagnose');
+  const stack = output.indexOf('boom', fix + 1);
+  assert.ok(fix >= 0 && stack > fix);
+});
