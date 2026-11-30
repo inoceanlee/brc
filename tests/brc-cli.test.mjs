@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { SqliteStore } from '../packages/relay/dist/adapters/storage/sqlite.js';
+import { parseDurationMs } from '../packages/shared/dist/index.js';
 
 const cliEntry = fileURLToPath(new URL('../packages/cli/dist/cli.js', import.meta.url));
 const cliUrl = JSON.stringify(pathToFileURL(cliEntry).href);
@@ -53,6 +54,16 @@ test('no arguments show status summary and command help', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /BRC unified CLI/);
   assert.match(result.stdout, /brc status/);
+});
+
+test('duration parsing accepts millisecond, second, minute, and bare millisecond values', () => {
+  assert.equal(parseDurationMs('500ms'), 500);
+  assert.equal(parseDurationMs('15s'), 15000);
+  assert.equal(parseDurationMs('2m'), 120000);
+  assert.equal(parseDurationMs('750'), 750);
+  for (const value of ['0', '0ms', 'abc', '1h', '-5s', '1.5s']) {
+    assert.throws(() => parseDurationMs(value), /ms, s, or m/);
+  }
 });
 
 test('help explains package-only removal and full uninstall', () => {

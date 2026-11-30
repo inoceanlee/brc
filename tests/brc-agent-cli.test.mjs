@@ -179,6 +179,16 @@ test('disabled Agent diagnostics does not validate inactive sampling overrides',
   assert.doesNotMatch(result.stderr, /BRC_DIAGNOSTICS_RESOURCE_SAMPLE_MS/);
 });
 
+test('timeout accepts duration units and rejects zero or malformed values', () => {
+  const accepted = run(['help', '--timeout', '15s']);
+  assert.equal(accepted.status, 0, String(accepted.stderr));
+  for (const value of ['0', 'abc']) {
+    const rejected = run(['help', '--timeout', value]);
+    assert.equal(rejected.status, 2, String(rejected.stderr));
+    assert.match(rejected.stderr, /ms, s, or m/);
+  }
+});
+
 test('Agent CLI accepts the supervisor managed identity marker', () => {
   const managedId = '11111111-2222-3333-4444-555555555555';
   const accepted = run(['connect', '--relay', 'https://relay.example', '--preview', `--brc-managed-id=${managedId}`, '--json']);

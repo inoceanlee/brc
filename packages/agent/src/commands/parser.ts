@@ -1,4 +1,4 @@
-import type { CliOutputFormat } from 'brc-shared';
+import { parseDurationMs, type CliOutputFormat } from 'brc-shared';
 
 export type AgentCommand = 'help' | 'version' | 'completion' | 'connect'
   | 'credentials logout' | 'service install' | 'service uninstall' | 'config allow-dir';
@@ -105,7 +105,14 @@ export function parseAgentInvocation(argv: readonly string[]): AgentInvocation {
   else throw new AgentUsageError('Unknown command. Run brc-agent help.');
   if (!['completion', 'config allow-dir'].includes(command) && operands.length) throw new AgentUsageError('Unexpected argument: ' + operands[0]);
   const timeout = one('timeout');
-  if (timeout && (!/^\d+$/.test(timeout) || Number(timeout) < 1)) throw new AgentUsageError('--timeout requires a positive number of milliseconds.');
+  let timeoutMs: number | undefined;
+  if (timeout !== undefined) {
+    try {
+      timeoutMs = parseDurationMs(timeout);
+    } catch (error) {
+      throw new AgentUsageError('--timeout: ' + (error instanceof Error ? error.message : 'Invalid duration.'));
+    }
+  }
   const allowDirectories = [...(flags.get('allow-dir') ?? []), ...(command === 'config allow-dir' ? operands : [])];
   if (command === 'config allow-dir' && allowDirectories.length === 0) throw new AgentUsageError('Provide a directory to allow.');
   if (has('token-stdin') && command !== 'connect') throw new AgentUsageError('--token-stdin is only valid for connect.');
@@ -116,7 +123,7 @@ export function parseAgentInvocation(argv: readonly string[]): AgentInvocation {
     allowDirectories, tokenStdin: has('token-stdin'), noBrowser: has('no-browser'),
     offline: has('offline'), preview: has('preview'), yes: has('yes'),
     noInput: has('no-input'), interactive: has('interactive'), quiet: has('quiet'),
-    verbose: has('verbose'), debug: has('debug'), timeoutMs: timeout ? Number(timeout) : undefined,
+    verbose: has('verbose'), debug: has('debug'), timeoutMs,
     noTelemetry: has('no-telemetry'), confirm: one('confirm'),
   };
 }
