@@ -179,7 +179,8 @@ export class FunctionTiming {
         kind: 'sync' as const,
       };
       const sampleRate = aggregate.calls > this.highFrequencyCalls ? 1 / this.sampleEvery : 1;
-      const estimate = aggregate.sampledCalls > 0 ? aggregate.calls / aggregate.sampledCalls : 0;
+      const estimate = sampleRate === 1 || aggregate.sampledCalls === 0
+        ? 1 : aggregate.calls / aggregate.sampledCalls;
       const totalMs = aggregate.measuredMs * estimate;
       const asyncWallMs = aggregate.asyncWallMs * estimate;
       entries.push({
