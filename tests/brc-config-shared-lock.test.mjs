@@ -10,6 +10,7 @@ import { BRC_SETTING_KEYS, FileSettingsLock, YamlSettingsStore, runWithFileLock 
 
 const require = createRequire(import.meta.url);
 const yaml = require('js-yaml');
+const lockfile = createRequire(path.resolve('packages/shared/package.json'))('proper-lockfile');
 
 function createStore(filename, directory) {
   return new YamlSettingsStore({
@@ -106,6 +107,44 @@ test('shared and Agent configuration locks both reject cancelled signals without
   assert.equal(existsSync(directory), false);
   assert.equal(existsSync(directory + '.lock'), false);
   assert.equal(existsSync(configPath + '.lock'), false);
+});
+
+test('aborting while another holder owns the lock stops waiting without acquiring', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-file-lock-contended-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = path.join(root, 'shared');
+  await mkdir(target);
+  const releaseHolder = await lockfile.lock(target, { realpath: true });
+  let holderReleased = false;
+  const releaseOnce = async () => {
+    if (holderReleased) return;
+    holderReleased = true;
+    await releaseHolder().catch(() => {});
+  };
+  t.after(releaseOnce);
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), 50);
+  let timeoutTimer;
+  const timeout = new Promise((resolve) => {
+    timeoutTimer = setTimeout(() => resolve('timeout'), 1500);
+  });
+  let ran = false;
+  const started = Date.now();
+  const outcome = await Promise.race([
+    runWithFileLock(target, { realpath: true }, async () => { ran = true; }, controller.signal)
+      .then(() => 'resolved', (error) => error),
+    timeout,
+  ]);
+  const elapsed = Date.now() - started;
+  clearTimeout(abortTimer);
+  clearTimeout(timeoutTimer);
+  assert.equal(ran, false);
+  assert.ok(outcome instanceof Error, `lock wait ended with ${String(outcome)}`);
+  assert.equal(outcome.name, 'AbortError');
+  assert.ok(elapsed < 1500, `abort took ${elapsed}ms`);
+  assert.equal(existsSync(target + '.lock'), true);
+  await releaseOnce();
+  assert.equal(existsSync(target + '.lock'), false);
 });
 
 test('Agent backup update does not promote unrelated pending CLI edits', async (t) => {
