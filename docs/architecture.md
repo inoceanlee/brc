@@ -79,8 +79,8 @@ HTTP、MCP 和 WebSocket 共用单一 `PathPrefix` 路由。Traefik 二进制按
 - `clearProgressLine`、`PROGRESS_REFRESH_INTERVAL_MS`（`packages/shared/src/progress/core.ts`）：进度擦行与刷新间隔，CLI 进度适配器与发布脚本共用。
 - `FunctionTimingOptions.samplePolicy`、`FunctionTimingEntry.sampleRate`（`packages/shared/src/diagnostics/core/functions.ts`）：高频函数抽样契约；诊断快照、SQLite 写入与 CLI 展示共用。
 - `RESOURCE_SNAPSHOT_INTERVAL_*`（`packages/shared/src/config/core/settings.ts`）：资源快照周期边界，由 CLI 入口注入采样器。
-- `TraefikManagerOptions.input/output`（`packages/cli/src/adapters/traefik/manager.ts`）：发行查询与归档写入由入口注入，管理器内部不创建具体适配器。
-- `parseRelease(value, target)`（`packages/cli/src/adapters/traefik/release.ts`）：平台目标由入口传入。
+- `TraefikManagerOptions.input/output`（`packages/cli/src/adapters/traefik/manager.ts`）：可选注入；未提供时管理器按路径创建默认适配器。
+- `parseRelease(value, target)`（`packages/cli/src/adapters/traefik/release.ts`）：平台目标可由入口传入，未传时按当前平台解析。
 - `ManagedProcessResourceSamplerOptions.snapshotIntervalMs`（`packages/cli/src/adapters/process/resources.ts`）：快照写入周期由配置注入，与采样周期分离。
 - `ManagedProcessResourcePort`、`SearchExecutionPort`、`ToolHistoryStorePort`、`CleanupPort`（`packages/shared/src/contracts/ports.ts`）：受管进程、搜索、工具历史与清理端口，由对应适配器实现并在入口组装。
 - `DiagnosticQueryPort`、`RelayAuditPort`（`packages/shared/src/diagnostics/core/ports.ts`）：诊断查询与 Relay 审计端口，由 `SqliteDiagnosticsStore` 实现。
