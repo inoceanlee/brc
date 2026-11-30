@@ -1,4 +1,4 @@
-import { suggestNearest, type CliOutputFormat } from 'brc-shared';
+import { parseDurationMs, suggestNearest, type CliOutputFormat } from 'brc-shared';
 import { UsageError } from './parser.js';
 
 export interface GlobalFlagDefinition {
@@ -92,11 +92,11 @@ export function normalizeGlobalOptions(argv: readonly string[]): GlobalOptions {
     result.output = value as CliOutputFormat;
   };
   const setDuration = (value: string): void => {
-    const match = /^(\d+)(ms|s|m)?$/.exec(value);
-    if (!match) throw new UsageError('--timeout expects a positive duration such as 500ms, 15s, or 2m.');
-    const ms = Number(match[1]) * (match[2] === 'm' ? 60000 : match[2] === 's' ? 1000 : 1);
-    if (!Number.isSafeInteger(ms) || ms <= 0) throw new UsageError('--timeout must be a positive duration.');
-    result.timeoutMs = ms;
+    try {
+      result.timeoutMs = parseDurationMs(value);
+    } catch (error) {
+      throw new UsageError('--timeout: ' + (error instanceof Error ? error.message : 'Invalid duration.'));
+    }
   };
   for (let index = 0; index < argv.length; index++) {
     const token = argv[index];

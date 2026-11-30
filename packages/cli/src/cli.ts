@@ -154,6 +154,7 @@ function renderOutput(result: CliResult, parsed: ParsedCommand, deps: CliDepende
     format: parsed.output,
     quiet: parsed.quiet,
     verbose: parsed.verbose,
+    width: process.stdout.columns || 80,
     stringifyYaml: (value) => yaml.safeDump(value),
   }, {
     stdout: (value) => deps.write(value.trimEnd()),
@@ -196,7 +197,7 @@ function renderFailure(error: unknown, parsed: ParsedCommand | undefined, format
     retryable: exitCode === 1,
     ...(details ? { details } : {}),
   });
-  return renderCliResult(failure, { format, verbose: parsed?.verbose, quiet: parsed?.quiet }, {
+  return renderCliResult(failure, { format, verbose: parsed?.verbose, quiet: parsed?.quiet, width: process.stdout.columns || 80 }, {
     stdout: deps.write,
     stderr: (value) => deps.writeError(value.trimEnd()),
   });

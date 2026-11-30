@@ -71,6 +71,41 @@ test('verbose error stack appears after the fix suggestion', async () => {
   assert.ok(fix >= 0 && stack > fix);
 });
 
+test('preview data renders summary and grouped changes in table mode', async () => {
+  const { renderCliResult, cliSuccess } = await import('../packages/shared/dist/index.js');
+  let output = '';
+  renderCliResult(cliSuccess({
+    command: 'uninstall', preview: true,
+    changes: [
+      { action: 'stop', target: 'relay' },
+      { action: 'remove', target: 'data root' },
+      { action: 'remove', target: 'config root' },
+    ],
+    summary: { remove: 2, stop: 1 },
+  }), { format: 'table' }, { stdout: (text) => { output = text; }, stderr: () => {} });
+  const summary = output.indexOf('summary: remove 2, stop 1');
+  const stop = output.indexOf('stop:');
+  const remove = output.indexOf('remove:');
+  assert.match(output, /preview: uninstall/);
+  assert.ok(summary >= 0 && summary < stop && stop < remove);
+  assert.match(output, /- relay/);
+  assert.match(output, /- config root/);
+});
+
+test('human errors without explicit location and context use distinct fallback lines', async () => {
+  const { renderCliResult, cliFailure } = await import('../packages/shared/dist/index.js');
+  let output = '';
+  renderCliResult(cliFailure({
+    code: 'RUNTIME_ERROR', exitCode: 1, message: 'boom', run: 'brc status', retryable: true,
+  }), { format: 'table' }, { stdout: () => {}, stderr: (text) => { output = text; } });
+  const lines = output.trimEnd().split('\n');
+  const location = lines.find((line) => line.startsWith('  --> '));
+  const context = lines.find((line) => line.startsWith('   | '));
+  assert.equal(location, '  --> RUNTIME_ERROR');
+  assert.ok(context && context !== location);
+  assert.match(context, /exit code 1/);
+});
+
 test('function table keeps sampling rate column in table and card layouts', async () => {
   const { renderCliResult, cliSuccess } = await import('../packages/shared/dist/index.js');
   const rows = [
