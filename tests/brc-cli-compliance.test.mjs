@@ -172,7 +172,7 @@ test('DO_NOT_TRACK is inherited by all managed child processes', async () => {
   assert.equal(services.every((service) => service.env.DO_NOT_TRACK === '1'), true);
 });
 
-test('offline update and unsupported write previews fail before side effects', () => {
+test('offline update fails before side effects while uninstall preview succeeds', () => {
   const offline = invoke(['update', 'traefik', '--offline', '--json']);
   assert.equal(offline.status, 2);
   assert.equal(offline.stdout, '');
@@ -180,10 +180,8 @@ test('offline update and unsupported write previews fail before side effects', (
   assert.match(offlineError.message, /--offline prevents remote queries|release lookup/i);
 
   const preview = invoke(['uninstall', '--confirm', 'root', '--yes', '--preview', '--json']);
-  assert.equal(preview.status, 2);
-  assert.equal(preview.stdout, '');
-  const previewError = JSON.parse(preview.stderr.trim()).error;
-  assert.match(previewError.message, /preview is unsupported/i);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout.trim()).preview, true);
 });
 
 test('top-level help documents the implemented global CLI contract', () => {
