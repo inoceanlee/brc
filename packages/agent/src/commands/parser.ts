@@ -1,4 +1,4 @@
-import { parseDurationMs, type CliOutputFormat } from 'brc-shared';
+import { parseDurationMs, suggestNearest, type CliOutputFormat } from 'brc-shared';
 
 export type AgentCommand = 'help' | 'version' | 'completion' | 'connect'
   | 'credentials logout' | 'service install' | 'service uninstall' | 'config allow-dir';
@@ -44,6 +44,18 @@ const VALUE_OPTIONS = new Set([
 const SHORT_OPTIONS: Record<string, string> = {
   h: 'help', n: 'preview', y: 'yes', q: 'quiet', v: 'verbose',
 };
+const COMMAND_NAMES = [
+  'help', 'version', 'completion', 'connect',
+  'credentials logout', 'service install', 'service uninstall', 'config allow-dir',
+];
+const FLAG_NAMES = [...BOOLEAN_OPTIONS, ...VALUE_OPTIONS].map((name) => '--' + name);
+const SHORT_FLAG_NAMES = [...Object.keys(SHORT_OPTIONS).map((letter) => '-' + letter), '-o'];
+
+function unknownCommand(parts: readonly string[]): AgentUsageError {
+  const name = parts.join(' ');
+  const suggestion = suggestNearest(name, COMMAND_NAMES);
+  return new AgentUsageError(`Unknown command: ${name}.${suggestion ? ` Did you mean "${suggestion}"?` : ''} Run brc-agent help.`);
+}
 
 function parseTokens(argv: readonly string[]): { flags: Map<string, string[]>; positionals: string[] } {
   const flags = new Map<string, string[]>();
@@ -60,7 +72,10 @@ function parseTokens(argv: readonly string[]): { flags: Map<string, string[]>; p
       if (name === 'logout' || name === 'install-service' || name === 'uninstall-service') {
         throw new AgentUsageError('Use the credentials or service subcommand instead of legacy mode flags.');
       }
-      if (!BOOLEAN_OPTIONS.has(name) && !VALUE_OPTIONS.has(name)) throw new AgentUsageError('Unknown option: --' + name);
+      if (!BOOLEAN_OPTIONS.has(name) && !VALUE_OPTIONS.has(name)) {
+        const suggestion = suggestNearest('--' + name, FLAG_NAMES);
+        throw new AgentUsageError('Unknown option: --' + name + (suggestion ? `. Did you mean "${suggestion}"?` : ''));
+      }
       if (BOOLEAN_OPTIONS.has(name) && equals >= 0) throw new AgentUsageError('Option --' + name + ' does not accept a value.');
       const parameter = BOOLEAN_OPTIONS.has(name) ? 'true' : equals >= 0 ? value.slice(equals + 1) : argv[++i];
       if (!parameter || (VALUE_OPTIONS.has(name) && parameter.startsWith('--'))) throw new AgentUsageError('Option --' + name + ' needs a value.');
@@ -77,7 +92,8 @@ function parseTokens(argv: readonly string[]): { flags: Map<string, string[]>; p
           flags.set('output', [...(flags.get('output') ?? []), parameter]);
           break;
         }
-        throw new AgentUsageError('Unknown option: -' + letter);
+        const suggestion = suggestNearest('-' + letter, SHORT_FLAG_NAMES);
+        throw new AgentUsageError('Unknown option: -' + letter + (suggestion ? `. Did you mean "${suggestion}"?` : ''));
       }
       flags.set(name, ['true']);
     }
@@ -99,10 +115,19 @@ export function parseAgentInvocation(argv: readonly string[]): AgentInvocation {
   else if (head === 'version') command = 'version';
   else if (head === 'completion') command = 'completion';
   else if (head === 'connect') command = 'connect';
-  else if (head === 'credentials' && operands.shift() === 'logout') command = 'credentials logout';
-  else if (head === 'service' && ['install', 'uninstall'].includes(operands[0])) command = 'service ' + operands.shift() as AgentCommand;
-  else if (head === 'config' && operands.shift() === 'allow-dir') command = 'config allow-dir';
-  else throw new AgentUsageError('Unknown command. Run brc-agent help.');
+  else if (head === 'credentials') {
+    const subcommand = operands.shift();
+    if (subcommand !== 'logout') throw unknownCommand(subcommand ? [head, subcommand] : [head]);
+    command = 'credentials logout';
+  } else if (head === 'service') {
+    const subcommand = operands.shift();
+    if (subcommand !== 'install' && subcommand !== 'uninstall') throw unknownCommand(subcommand ? [head, subcommand] : [head]);
+    command = subcommand === 'install' ? 'service install' : 'service uninstall';
+  } else if (head === 'config') {
+    const subcommand = operands.shift();
+    if (subcommand !== 'allow-dir') throw unknownCommand(subcommand ? [head, subcommand] : [head]);
+    command = 'config allow-dir';
+  } else throw unknownCommand([head]);
   if (!['completion', 'config allow-dir'].includes(command) && operands.length) throw new AgentUsageError('Unexpected argument: ' + operands[0]);
   const timeout = one('timeout');
   let timeoutMs: number | undefined;

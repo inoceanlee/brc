@@ -9,6 +9,7 @@ export * from './config/adapters/file-settings-lock.js';
 export * from './contracts/ports.js';
 export * from './cli/core/result.js';
 export * from './cli/core/duration.js';
+export * from './cli/core/suggest.js';
 export * from './cli/adapters/renderer.js';
 export * from './managed-control.js';
 export * from './managed-log.js';

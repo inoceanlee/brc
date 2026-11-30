@@ -129,6 +129,21 @@ test('full top-level help includes copy-pasteable examples', () => {
 });
 
 
+test('unknown command, subcommand, and flag names include the closest spelling', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-suggest-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cases = [
+    [['statuz'], /Did you mean "status"\?/],
+    [['config', 'sho'], /Did you mean "show"\?/],
+    [['status', '--jso'], /Did you mean "--json"\?/],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = invoke(root, ...args);
+    assert.equal(result.status, 2, args.join(' ') + '\n' + result.stderr);
+    assert.match(result.stderr, pattern);
+  }
+});
+
 test('unexpected crash reports version, platform, command and issue link without raw stack', () => {
   const notDirectory = fileURLToPath(new URL('../package.json', import.meta.url));
   const result = spawnSync(process.execPath, [cli, 'status'], {

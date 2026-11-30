@@ -1,3 +1,4 @@
+import { suggestNearest } from 'brc-shared';
 import { isBrcSettingKey, parseSettingArgument } from '../config/settings.js';
 import { GLOBAL_FLAGS, normalizeGlobalOptions } from './options.js';
 import { readProductVersion } from '../config/product.js';
@@ -181,34 +182,8 @@ function docsUrl(): string {
   return `https://github.com/inoceanlee/brc/tree/v${readProductVersion()}`;
 }
 
-function editDistance(left: string, right: string): number {
-  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (let row = 1; row <= left.length; row++) {
-    const current = [row];
-    for (let column = 1; column <= right.length; column++) {
-      const cost = left[row - 1] === right[column - 1] ? 0 : 1;
-      current[column] = Math.min(current[column - 1] + 1, previous[column] + 1, previous[column - 1] + cost);
-    }
-    previous = current;
-  }
-  return previous[right.length];
-}
-
-export function suggestCommand(name: string): string | undefined {
-  let best: string | undefined;
-  let distance = Number.POSITIVE_INFINITY;
-  for (const candidate of COMMAND_SPECS) {
-    const value = editDistance(name.toLowerCase(), candidate.name);
-    if (value < distance) {
-      distance = value;
-      best = candidate.name;
-    }
-  }
-  return distance <= 3 ? best : undefined;
-}
-
 function unknownCommand(name: string): UsageError {
-  const suggestion = suggestCommand(name);
+  const suggestion = suggestNearest(name, COMMAND_SPECS.map((spec) => spec.name));
   return new UsageError(`Unknown command: ${name}.${suggestion ? ` Did you mean "${suggestion}"?` : ''} Run brc help.`);
 }
 
@@ -278,7 +253,10 @@ function parseConfigArgs(args: string[]): { args: string[]; json: boolean } {
   if (!shapeValid) {
     const subcommands = ['show', 'get', 'set', 'apply', 'path'];
     if (!subcommand) throw new UsageError(`Missing config subcommand. Expected: ${subcommands.join(', ')}.`);
-    if (!subcommands.includes(subcommand)) throw new UsageError(`Unknown config subcommand "${subcommand}". Expected: ${subcommands.join(', ')}.`);
+    if (!subcommands.includes(subcommand)) {
+      const suggestion = suggestNearest(subcommand, subcommands);
+      throw new UsageError(`Unknown config subcommand "${subcommand}".${suggestion ? ` Did you mean "${suggestion}"?` : ''} Expected: ${subcommands.join(', ')}.`);
+    }
     if ((subcommand === 'get' || subcommand === 'set') && key === undefined) {
       throw new UsageError(`Missing required <key> for brc config ${subcommand}.`);
     }
@@ -342,7 +320,11 @@ function parseLegacyCommand(argv: string[]): ParsedCommand {
     }
     case 'status': {
       const extra = rest.filter((value) => value !== '--json');
-      if (extra.length !== 0) throw new UsageError(`Usage: ${specFor('status').usage}`);
+      if (extra.length !== 0) {
+        const flags = ['--json', ...GLOBAL_FLAGS.map((flag) => flag.long.split(' ')[0])];
+        const suggestion = suggestNearest(extra[0], flags);
+        throw new UsageError(`Usage: ${specFor('status').usage}.${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
+      }
       return { ...base, name, json: rest.includes('--json'), args: rest };
     }
     case 'logs': {
@@ -437,8 +419,10 @@ function parseDiagnosticLogFilter(tokens: readonly string[]): DiagnosticLogFilte
         filter.limit = limit;
         break;
       }
-      default:
-        throw new UsageError(`Unknown diagnose logs flag: ${flag}.`);
+      default: {
+        const suggestion = suggestNearest(flag, ['--since', '--until', '--source', '--run-id', '--level', '--component', '--limit']);
+        throw new UsageError(`Unknown diagnose logs flag: ${flag}.${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
+      }
     }
   }
   return filter;

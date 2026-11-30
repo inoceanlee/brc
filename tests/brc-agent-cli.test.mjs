@@ -189,6 +189,15 @@ test('timeout accepts duration units and rejects zero or malformed values', () =
   }
 });
 
+test('unknown commands and options suggest the closest spelling', () => {
+  const command = run(['conect']);
+  assert.equal(command.status, 2, command.stderr);
+  assert.match(command.stderr, /Did you mean "connect"\?/);
+  const option = run(['version', '--jso']);
+  assert.equal(option.status, 2, option.stderr);
+  assert.match(option.stderr, /Did you mean "--json"\?/);
+});
+
 test('Agent CLI accepts the supervisor managed identity marker', () => {
   const managedId = '11111111-2222-3333-4444-555555555555';
   const accepted = run(['connect', '--relay', 'https://relay.example', '--preview', `--brc-managed-id=${managedId}`, '--json']);

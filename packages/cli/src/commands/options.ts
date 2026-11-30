@@ -1,5 +1,5 @@
+import { suggestNearest, type CliOutputFormat } from 'brc-shared';
 import { UsageError } from './parser.js';
-import type { CliOutputFormat } from 'brc-shared';
 
 export interface GlobalFlagDefinition {
   readonly long: string;
@@ -81,7 +81,10 @@ export function normalizeGlobalOptions(argv: readonly string[]): GlobalOptions {
   let explicitFormat: string | undefined;
   let optionsEnded = false;
   const chooseFormat = (value: string): void => {
-    if (!FORMATS.includes(value)) throw new UsageError('Output format must be table, json, yaml, or plain.');
+    if (!FORMATS.includes(value)) {
+      const suggestion = suggestNearest(value, FORMATS);
+      throw new UsageError('Output format must be table, json, yaml, or plain.' + (suggestion ? ` Did you mean "${suggestion}"?` : ''));
+    }
     if (explicitFormat && explicitFormat !== value) throw new UsageError('Conflicting output formats.');
     explicitFormat = value;
     result.output = value as CliOutputFormat;
@@ -121,7 +124,10 @@ export function normalizeGlobalOptions(argv: readonly string[]): GlobalOptions {
         else if (flag === 'n') result.preview = true;
         else if (flag === 'y') result.args.push('--yes');
         else if (flag === 'h') { result.args.push('--help'); result.helpBrief = true; }
-        else throw new UsageError('Unknown short flag: -' + flag);
+        else {
+          const suggestion = suggestNearest('-' + flag, ['-h', '-q', '-v', '-n', '-y']);
+          throw new UsageError('Unknown short flag: -' + flag + (suggestion ? `. Did you mean "${suggestion}"?` : ''));
+        }
       }
       continue;
     }
