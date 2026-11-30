@@ -35,7 +35,7 @@ export class AgentUsageError extends Error {
 }
 
 const BOOLEAN_OPTIONS = new Set([
-  'help', 'json', 'plain', 'preview', 'yes', 'no-input',
+  'help', 'version', 'json', 'plain', 'preview', 'yes', 'no-input',
   'interactive', 'quiet', 'verbose', 'debug', 'no-color',
   'offline', 'no-telemetry', 'no-browser', 'token-stdin',
 ]);

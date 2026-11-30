@@ -32,7 +32,7 @@ await import(${JSON.stringify(new URL('../packages/agent/dist/cli.js', import.me
 }
 
 test('bare, help, and version commands are offline and return success', () => {
-  for (const args of [[], ['help'], ['--help'], ['version']]) {
+  for (const args of [[], ['help'], ['--help'], ['version'], ['--version']]) {
     const result = run(args);
     assert.equal(result.status, 0, String(result.stderr));
     assert.ok(result.stdout.trim());
