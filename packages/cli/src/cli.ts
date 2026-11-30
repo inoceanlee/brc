@@ -55,7 +55,7 @@ async function createProcessDiagnostics(
           functions?: Array<{ id: string; name: string; file: string; line: number; kind: 'sync' | 'async' }>;
         };
         for (const entry of manifest.functions ?? []) functions.register(entry.id, entry);
-      } catch {}
+      } catch { }
     }
   }
   const store = enabled ? new SqliteDiagnosticsStore({
@@ -119,7 +119,7 @@ export interface CliDependencies {
     updateTraefik: (signal?: AbortSignal) => Promise<CommandResult>;
     uninstall: (options: { yes: boolean; confirm?: string; structuredOutput?: boolean; signal?: AbortSignal }, clean: () => Promise<void>) => Promise<CommandResult>;
   };
-  clean: (paths: BrcPaths) => Promise<void | CleanupReport>;
+  clean: (paths: BrcPaths, dryRun?: boolean) => Promise<void | CleanupReport>;
   legacyCandidates?: readonly LegacyIdentityCandidate[];
   write: (message: string) => void;
   writeError: (message: string) => void;
@@ -283,8 +283,10 @@ async function dispatch(
           && data.services.some((service: unknown) => service !== null && typeof service === 'object'
             && 'state' in service && service.state === 'degraded');
         if (degraded && parsed.output === 'json') {
-          return renderOutput(cliFailure({ code: 'SERVICE_DEGRADED', exitCode: 1, message: 'One or more services are degraded.',
-            run: 'brc status', retryable: true, details: data }), parsed, deps);
+          return renderOutput(cliFailure({
+            code: 'SERVICE_DEGRADED', exitCode: 1, message: 'One or more services are degraded.',
+            run: 'brc status', retryable: true, details: data
+          }), parsed, deps);
         }
         renderOutput(cliSuccess(data), parsed, deps);
         return degraded ? 1 : 0;
@@ -304,20 +306,21 @@ async function dispatch(
     case 'clean': {
       if (parsed.preview) {
         skipAutomaticCleanup();
-        const dataDir = deps.paths.data;
-        let entries: string[] = [];
-        try { entries = readdirSync(dataDir); } catch { }
+        const report = await deps.clean(deps.paths, true);
         return renderOutput(cliSuccess({
           command: 'clean', preview: true,
-          changes: entries.map((name) => ({ action: 'remove', target: name })),
-          summary: { remove: entries.length },
+          scope: 'expired temporary files, logs, stale runtime records, old snapshots and old Traefik versions',
+          summary: { remove: report?.wouldRemove ?? 0 },
+          preserved: report?.preserved ?? [],
         }), parsed, deps);
       }
       skipAutomaticCleanup();
       const report = await clean();
       if (report?.failures.length) {
-        return renderOutput(cliFailure({ code: 'CLEANUP_FAILED', exitCode: 1, message: 'BRC cleanup failed.',
-          run: 'brc clean', retryable: true, details: report }), parsed, deps);
+        return renderOutput(cliFailure({
+          code: 'CLEANUP_FAILED', exitCode: 1, message: 'BRC cleanup failed.',
+          run: 'brc clean', retryable: true, details: report
+        }), parsed, deps);
       }
       return renderOutput(cliSuccess({ command: 'clean', status: 'success', ...report }), parsed, deps);
     }
@@ -551,38 +554,46 @@ async function main(): Promise<void> {
   const legacyCandidates = runEntryMigration(paths, process.env).candidates;
   const args = process.argv.slice(2);
   let parsed: ParsedCommand | undefined;
-  try { parsed = parseCommand(args); } catch {}
+  try { parsed = parseCommand(args); } catch { }
   const lifecycleCommand = parsed && ['start', 'stop', 'restart'].includes(parsed.name) ? parsed.name : undefined;
   const trace = lifecycleCommand ? new TraceRecorder(lifecycleCommand, randomUUID()) : undefined;
   const time = <T>(stage: string, task: () => Promise<T>): Promise<T> => (trace ? trace.span(stage, task) : task());
   const lightweight = !parsed || parsed.name === 'help' || parsed.name === 'version' || parsed.name === 'diagnose' || parsed.name === 'completion';
-  const clean = async (cleanPaths: BrcPaths) => {
+  const clean = async (cleanPaths: BrcPaths, dryRun = false) => {
     const { settings: cleanupSettings } = await readSettings(cleanPaths, process.env);
     const lockStore = new LockStore(cleanPaths);
-    const diagnosticsStore = new SqliteDiagnosticsStore({
-      databasePath: resolveDiagnosticsDbPath(cleanPaths.data, process.env),
+    const databasePath = resolveDiagnosticsDbPath(cleanPaths.data, process.env);
+    const skipDiagnostics = dryRun && !existsSync(databasePath);
+    const diagnosticsStore = skipDiagnostics ? undefined : new SqliteDiagnosticsStore({
+      databasePath,
       config: diagnosticsRetentionConfig(cleanupSettings),
     });
+    const snapshotStore = diagnosticsStore?.snapshots ?? {
+      read: async () => ({ state: 'missing' as const, snapshot: null }),
+      list: async () => [],
+    };
     try {
-      return await cleanRuntime(cleanPaths, { settings: cleanupSettings }, {
+      return await cleanRuntime(cleanPaths, { settings: cleanupSettings, dryRun }, {
         lockStore,
         lifecycleLock: new LifecycleLock(cleanPaths, lockStore, {
           waitMs: cleanupSettings.runtime.lockWaitMs,
           pollMs: cleanupSettings.runtime.lockPollMs,
         }),
-        snapshotStore: diagnosticsStore.snapshots,
-        diagnosticsStore,
+        snapshotStore,
+        ...(diagnosticsStore ? { diagnosticsStore } : {}),
         createProcessManager: cleanupProcessManagerFactory(cleanPaths),
       });
     } finally {
-      diagnosticsStore.close();
+      diagnosticsStore?.close();
     }
   };
   if (lightweight) {
     process.exitCode = await runCli(args, {
       paths,
-      commands: { setup: unavailable, start: unavailable, stop: unavailable, restart: unavailable, status: unavailable,
-        logs: unavailable, config: (configArgs, options) => runConfigCommand(configArgs, { manager: undefined as unknown as SettingsManager, paths, preview: options.preview, signal: options.signal }), updateTraefik: unavailable, uninstall: unavailable },
+      commands: {
+        setup: unavailable, start: unavailable, stop: unavailable, restart: unavailable, status: unavailable,
+        logs: unavailable, config: (configArgs, options) => runConfigCommand(configArgs, { manager: undefined as unknown as SettingsManager, paths, preview: options.preview, signal: options.signal }), updateTraefik: unavailable, uninstall: unavailable
+      },
       clean,
       legacyCandidates,
       write: (message) => console.log(message),

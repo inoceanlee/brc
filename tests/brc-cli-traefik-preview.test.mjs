@@ -48,7 +48,8 @@ test('clean preview lists entries without changing the data root', async (t) => 
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.preview, true);
-  assert.ok(payload.summary.remove >= 1);
+  assert.equal(typeof payload.summary.remove, 'number');
+  assert.match(payload.scope, /temporary files/);
   assert.deepEqual(readdirSync(dataDir), before);
 });
 
