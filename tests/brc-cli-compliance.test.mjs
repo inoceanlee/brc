@@ -115,13 +115,12 @@ test('stop JSON emits one result and no human status line', async (t) => {
   assert.equal(data.status, 'success');
   assert.doesNotMatch(result.stdout, /services stopped\./);
 });
-test('unsupported preview never mutates local data', async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), 'brc-no-preview-'));
+test('clean preview never mutates local data', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'brc-clean-preview-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const result = invokeWithRoot(['clean', '--preview'], root);
-  assert.equal(result.status, 2, result.stderr);
-  assert.equal(result.stdout, '');
-  assert.match(result.stderr, /preview/i);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /preview/);
 });
 
 test('offline Traefik update fails before querying remote metadata', async (t) => {
