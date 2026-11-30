@@ -101,9 +101,6 @@ importers:
       pizzip:
         specifier: ^3.2.0
         version: 3.2.0
-      proper-lockfile:
-        specifier: ^4.1.2
-        version: 4.1.2
       remark:
         specifier: ^15.0.1
         version: 15.0.1(supports-color@7.2.0)
@@ -138,9 +135,6 @@ importers:
       '@types/markdown-it':
         specifier: ^14.1.2
         version: 14.2.0
-      '@types/proper-lockfile':
-        specifier: ^4.1.4
-        version: 4.1.4
       '@types/ws':
         specifier: ^8.5.12
         version: 8.18.1

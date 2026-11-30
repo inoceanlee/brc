@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -77,6 +78,39 @@ test('parallel Agent updates persist both keys without dropping one', async (t) 
   const disk = yaml.safeLoad(await readFile(paths.configFile, 'utf8'));
   assert.equal(disk.agent.fileReadLineLimit, 123);
   assert.equal(disk.agent.fileWriteLineLimit, 12);
+});
+
+test('Agent config storage lock serializes updates and releases after failure', async (t) => {
+  const { root } = await isolated(t);
+  const filename = path.join(root, 'state.json');
+  const storage = new ConfigStorage(filename);
+  await storage.prepare();
+  const order = [];
+  let firstStarted;
+  const started = new Promise((resolve) => { firstStarted = resolve; });
+  const first = storage.withLock(async () => {
+    order.push('first:start');
+    firstStarted();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    order.push('first:end');
+  });
+  await started;
+  const second = storage.withLock(async () => { order.push('second'); });
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['first:start', 'first:end', 'second']);
+  await assert.rejects(storage.withLock(async () => { throw new Error('state write failed'); }), /state write failed/);
+  assert.equal(await storage.withLock(async () => 'released'), 'released');
+});
+
+test('Agent config storage skips locking when the signal is already cancelled', async (t) => {
+  const { root } = await isolated(t);
+  const filename = path.join(root, 'state.json');
+  const storage = new ConfigStorage(filename);
+  await storage.prepare();
+  let ran = false;
+  await assert.rejects(storage.withLock(async () => { ran = true; }, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(ran, false);
+  assert.equal(existsSync(filename + '.lock'), false);
 });
 
 test('external YAML changes become visible on the next read', async (t) => {

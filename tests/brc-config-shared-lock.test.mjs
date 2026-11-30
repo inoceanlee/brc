@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { BRC_SETTING_KEYS, FileSettingsLock, YamlSettingsStore } from '../packages/shared/dist/index.js';
+import { ConfigStorage } from '../packages/agent/dist/adapters/storage/config-storage.js';
+import { BRC_SETTING_KEYS, FileSettingsLock, YamlSettingsStore, runWithFileLock } from '../packages/shared/dist/index.js';
 
 const require = createRequire(import.meta.url);
 const yaml = require('js-yaml');
@@ -54,6 +56,56 @@ test('Agent writes update only Agent keys in the shared last-good snapshot', asy
   assert.deepEqual(saved.settings.agent.allowedDirectories, ['C:\\workspace']);
   const current = await store.read();
   assert.deepEqual(current.settings.agent.allowedDirectories, saved.settings.agent.allowedDirectories);
+});
+
+test('shared file lock wrapper serializes operations and releases after failure', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-file-lock-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = path.join(root, 'shared');
+  await mkdir(target);
+  const order = [];
+  let firstStarted;
+  const started = new Promise((resolve) => { firstStarted = resolve; });
+  const first = runWithFileLock(target, { realpath: true }, async () => {
+    order.push('first:start');
+    firstStarted();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    order.push('first:end');
+  });
+  await started;
+  const second = runWithFileLock(target, { realpath: true }, async () => { order.push('second'); });
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['first:start', 'first:end', 'second']);
+  await assert.rejects(
+    runWithFileLock(target, { realpath: true }, async () => { throw new Error('locked operation failed'); }),
+    /locked operation failed/,
+  );
+  assert.equal(await runWithFileLock(target, { realpath: true }, async () => 'released'), 'released');
+});
+
+test('shared file lock wrapper skips acquisition for an already cancelled signal', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-file-lock-cancelled-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = path.join(root, 'shared');
+  await mkdir(target);
+  await assert.rejects(
+    runWithFileLock(target, { realpath: true }, async () => 'ran', AbortSignal.abort()),
+    { name: 'AbortError' },
+  );
+  assert.equal(existsSync(target + '.lock'), false);
+});
+
+test('shared and Agent configuration locks both reject cancelled signals without lock files', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-config-lock-cancelled-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'config');
+  const configPath = path.join(root, 'state.json');
+  const signal = AbortSignal.abort();
+  await assert.rejects(new FileSettingsLock(directory).runExclusive(async () => 'ran', signal), { name: 'AbortError' });
+  await assert.rejects(new ConfigStorage(configPath).withLock(async () => 'ran', signal), { name: 'AbortError' });
+  assert.equal(existsSync(directory), false);
+  assert.equal(existsSync(directory + '.lock'), false);
+  assert.equal(existsSync(configPath + '.lock'), false);
 });
 
 test('Agent backup update does not promote unrelated pending CLI edits', async (t) => {

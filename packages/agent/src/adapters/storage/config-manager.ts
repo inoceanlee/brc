@@ -148,15 +148,12 @@ export class AgentConfigManager {
 
   private async updateDocument(storage: ConfigStorage, mutate: (data: ServerConfig) => unknown): Promise<unknown> {
     await storage.prepare();
-    const release = await storage.lock();
-    try {
+    return storage.withLock(async () => {
       const state = await this.readDocument(storage);
       const value = mutate(state);
       await storage.write(state);
       return clone(value);
-    } finally {
-      await release();
-    }
+    });
   }
 
   private async migrateLegacy(filename: string): Promise<void> {
