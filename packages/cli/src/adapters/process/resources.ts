@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { RESOURCE_SAMPLE_INTERVAL_MAX_MS, RESOURCE_SAMPLE_INTERVAL_MIN_MS } from 'brc-shared';
+import {
+  RESOURCE_SAMPLE_INTERVAL_MAX_MS,
+  RESOURCE_SAMPLE_INTERVAL_MIN_MS,
+  RESOURCE_SNAPSHOT_INTERVAL_MAX_MS,
+  RESOURCE_SNAPSHOT_INTERVAL_MIN_MS,
+} from 'brc-shared';
 import type {
   DiagnosticSnapshot,
   DiagnosticSnapshotPort,
@@ -35,6 +40,7 @@ export interface ManagedProcessResourceSamplerOptions {
   instanceId: string;
   runtimeDirectory: string;
   intervalMs: number;
+  snapshotIntervalMs: number;
   snapshots: DiagnosticSnapshotPort;
   onError?: (error: unknown) => void;
   sample?: (pid: number) => Promise<RawProcessSample>;
@@ -124,11 +130,13 @@ export class ManagedProcessResourceSampler {
   private readonly instanceId: string;
   private readonly recordFile: string;
   private readonly intervalMs: number;
+  private readonly snapshotIntervalMs: number;
   private readonly snapshots: DiagnosticSnapshotPort;
   private readonly onError?: (error: unknown) => void;
   private readonly sample: (pid: number) => Promise<RawProcessSample>;
   private readonly startedAt = performance.now();
   private timer?: NodeJS.Timeout;
+  private snapshotTimer?: NodeJS.Timeout;
   private inFlight?: Promise<void>;
   private lastSample = unavailableSample(0, 'SAMPLE_NOT_CAPTURED');
   private lastCpuMs?: number;
@@ -147,11 +155,17 @@ export class ManagedProcessResourceSampler {
         || options.intervalMs > RESOURCE_SAMPLE_INTERVAL_MAX_MS) {
       throw new Error(`Managed process resource interval must be between ${RESOURCE_SAMPLE_INTERVAL_MIN_MS} and ${RESOURCE_SAMPLE_INTERVAL_MAX_MS} ms.`);
     }
+    if (!Number.isSafeInteger(options.snapshotIntervalMs)
+        || options.snapshotIntervalMs < RESOURCE_SNAPSHOT_INTERVAL_MIN_MS
+        || options.snapshotIntervalMs > RESOURCE_SNAPSHOT_INTERVAL_MAX_MS) {
+      throw new Error(`Managed process resource snapshot interval must be between ${RESOURCE_SNAPSHOT_INTERVAL_MIN_MS} and ${RESOURCE_SNAPSHOT_INTERVAL_MAX_MS} ms.`);
+    }
     if (!path.isAbsolute(options.runtimeDirectory)) throw new Error('Managed process runtime directory must be absolute.');
     this.identity = options.identity;
     this.instanceId = options.instanceId;
     this.recordFile = path.join(options.runtimeDirectory, 'traefik-child.json');
     this.intervalMs = options.intervalMs;
+    this.snapshotIntervalMs = options.snapshotIntervalMs;
     this.snapshots = options.snapshots;
     this.onError = options.onError;
     this.sample = options.sample ?? createNativeProcessSample();
@@ -160,20 +174,27 @@ export class ManagedProcessResourceSampler {
   async start(): Promise<void> {
     await this.writeIdentityRecord();
     try {
+      await this.observe();
       await this.capture('running');
     } catch (error) {
       await this.removeIdentityRecord();
       throw error;
     }
     this.timer = setInterval(() => {
-      void this.capture('running').catch((error: unknown) => this.onError?.(error));
+      void this.observe().catch((error: unknown) => this.onError?.(error));
     }, this.intervalMs);
     this.timer.unref();
+    this.snapshotTimer = setInterval(() => {
+      void this.capture('running').catch((error: unknown) => this.onError?.(error));
+    }, this.snapshotIntervalMs);
+    this.snapshotTimer.unref();
   }
 
   async stop(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
+    clearInterval(this.timer);
+    clearInterval(this.snapshotTimer);
     this.timer = undefined;
+    this.snapshotTimer = undefined;
     await this.inFlight?.catch((error: unknown) => this.onError?.(error));
     await this.capture('exited').catch((error: unknown) => this.onError?.(error));
     await this.removeIdentityRecord();
@@ -188,40 +209,44 @@ export class ManagedProcessResourceSampler {
     });
   }
 
+  private async observe(): Promise<void> {
+    const now = performance.now();
+    const windowMs = Math.max(0, Math.round(now - this.startedAt));
+    try {
+      const sample = await this.sample(this.identity.pid);
+      const totalCpuMs = sample.cpuUserMs + sample.cpuSystemMs;
+      const elapsedMs = this.lastSampleAt === undefined ? 0 : now - this.lastSampleAt;
+      const cpuDelta = this.lastCpuMs === undefined ? 0 : totalCpuMs - this.lastCpuMs;
+      const cpuPercent = sample.cpuPercent ?? (elapsedMs > 0 ? Math.max(0, cpuDelta / elapsedMs * 100) : null);
+      this.lastCpuMs = totalCpuMs;
+      this.lastSampleAt = now;
+      this.peakRssBytes = Math.max(this.peakRssBytes, sample.rssBytes);
+      const peakBytes = sample.systemPeakBytes ?? this.peakRssBytes;
+      this.lastSample = {
+        schema: 1,
+        capturedAt: new Date().toISOString(),
+        source: 'platform',
+        windowMs,
+        cpuUserMs: Math.round(sample.cpuUserMs),
+        cpuSystemMs: Math.round(sample.cpuSystemMs),
+        cpuPercent: cpuPercent === null ? null : Math.round(cpuPercent * 10) / 10,
+        rssBytes: sample.rssBytes,
+        heapUsedBytes: null,
+        peak: {
+          source: sample.systemPeakBytes === null ? 'sampled' : 'system',
+          rssBytes: peakBytes,
+          windowMs,
+        },
+      };
+    } catch (error) {
+      this.lastSample = unavailableSample(windowMs, error instanceof Error ? error.message : 'PROCESS_SAMPLE_FAILED');
+    }
+  }
+
   private async writeSnapshot(status: 'running' | 'exited'): Promise<void> {
     const now = performance.now();
     const windowMs = Math.max(0, Math.round(now - this.startedAt));
-    if (status === 'running') {
-      try {
-        const sample = await this.sample(this.identity.pid);
-        const totalCpuMs = sample.cpuUserMs + sample.cpuSystemMs;
-        const elapsedMs = this.lastSampleAt === undefined ? 0 : now - this.lastSampleAt;
-        const cpuDelta = this.lastCpuMs === undefined ? 0 : totalCpuMs - this.lastCpuMs;
-        const cpuPercent = sample.cpuPercent ?? (elapsedMs > 0 ? Math.max(0, cpuDelta / elapsedMs * 100) : null);
-        this.lastCpuMs = totalCpuMs;
-        this.lastSampleAt = now;
-        this.peakRssBytes = Math.max(this.peakRssBytes, sample.rssBytes);
-        const peakBytes = sample.systemPeakBytes ?? this.peakRssBytes;
-        this.lastSample = {
-          schema: 1,
-          capturedAt: new Date().toISOString(),
-          source: 'platform',
-          windowMs,
-          cpuUserMs: Math.round(sample.cpuUserMs),
-          cpuSystemMs: Math.round(sample.cpuSystemMs),
-          cpuPercent: cpuPercent === null ? null : Math.round(cpuPercent * 10) / 10,
-          rssBytes: sample.rssBytes,
-          heapUsedBytes: null,
-          peak: {
-            source: sample.systemPeakBytes === null ? 'sampled' : 'system',
-            rssBytes: peakBytes,
-            windowMs,
-          },
-        };
-      } catch (error) {
-        this.lastSample = unavailableSample(windowMs, error instanceof Error ? error.message : 'PROCESS_SAMPLE_FAILED');
-      }
-    } else {
+    if (status === 'exited') {
       this.lastSample = { ...this.lastSample, capturedAt: new Date().toISOString(), windowMs };
     }
     const snapshot: DiagnosticSnapshot = {

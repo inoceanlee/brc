@@ -11,6 +11,7 @@ import { inspectProcess } from '../packages/cli/dist/adapters/process/identity.j
 import {
   RESOURCE_SAMPLE_INTERVAL_MAX_MS,
   RESOURCE_SAMPLE_INTERVAL_MIN_MS,
+  RESOURCE_SNAPSHOT_INTERVAL_MIN_MS,
   SqliteDiagnosticsStore,
   resolveDiagnosticsDbPath,
 } from '../packages/shared/dist/index.js';
@@ -31,6 +32,8 @@ test('Traefik binary sampler writes bounded snapshots and marks the final sample
     instanceId: 'instance-binary',
     runtimeDirectory: path.join(root, 'runtime'),
     intervalMs: 100,
+    snapshotIntervalMs: 10000,
+
     snapshots: { write: async (snapshot) => snapshots.push(snapshot) },
     sample: async () => {
       count += 1;
@@ -118,6 +121,8 @@ test('Windows binary sampler reads OS CPU and working-set counters', async (t) =
     instanceId: 'windows-binary',
     runtimeDirectory: path.join(root, 'runtime'),
     intervalMs: 1000,
+    snapshotIntervalMs: 10000,
+
     snapshots: { write: async (snapshot) => snapshots.push(snapshot) },
   });
   await sampler.start();
@@ -137,6 +142,8 @@ test('unavailable process samples stay diagnostic and retain no fabricated CPU v
     identity, instanceId: 'unavailable-binary',
     runtimeDirectory: path.join(root, 'runtime'),
     intervalMs: 1000,
+    snapshotIntervalMs: 10000,
+
     snapshots: { write: async (snapshot) => snapshots.push(snapshot) },
     sample: async () => { throw new Error('process denied'); },
   });
@@ -155,6 +162,8 @@ test('snapshot write failure removes the transient Traefik binary record', async
     identity, instanceId: 'write-error-binary',
     runtimeDirectory: path.join(root, 'runtime'),
     intervalMs: 1000,
+    snapshotIntervalMs: 10000,
+
     snapshots: { write: async () => { throw new Error('storage failed'); } },
     sample: async () => ({ cpuUserMs: 1, cpuSystemMs: 1, cpuPercent: null, rssBytes: 1024, systemPeakBytes: null }),
   });
@@ -168,11 +177,36 @@ test('managed sampler interval bounds come from shared constants', () => {
   assert.throws(() => new ManagedProcessResourceSampler({
     identity, instanceId: 'bounds', runtimeDirectory: os.tmpdir(),
     intervalMs: RESOURCE_SAMPLE_INTERVAL_MIN_MS - 1,
+    snapshotIntervalMs: 10000,
+
     snapshots: { write: async () => {} },
   }), bounds);
   assert.throws(() => new ManagedProcessResourceSampler({
     identity, instanceId: 'bounds', runtimeDirectory: os.tmpdir(),
     intervalMs: RESOURCE_SAMPLE_INTERVAL_MAX_MS + 1,
+    snapshotIntervalMs: 10000,
+
     snapshots: { write: async () => {} },
   }), bounds);
+});
+
+test('snapshot writes follow snapshot cadence while samples follow sample cadence', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-resource-cadence-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const identity = await inspectProcess(process.pid);
+  assert.ok(identity);
+  const snapshots = [];
+  let samples = 0;
+  const sampler = new ManagedProcessResourceSampler({
+    identity, instanceId: 'cadence', runtimeDirectory: path.join(root, 'runtime'),
+    intervalMs: 100, snapshotIntervalMs: RESOURCE_SNAPSHOT_INTERVAL_MIN_MS,
+    snapshots: { write: async (snapshot) => snapshots.push(snapshot) },
+    sample: async () => { samples += 1; return { cpuUserMs: 1, cpuSystemMs: 1, cpuPercent: null, rssBytes: 1024, systemPeakBytes: null }; },
+  });
+  await sampler.start();
+  await sleep(250);
+  await sampler.stop();
+  assert.ok(samples >= 2);
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots.at(-1).status, 'exited');
 });

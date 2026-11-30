@@ -820,6 +820,7 @@ async function entry(): Promise<void> {
           instanceId,
           runtimeDirectory: paths.runtime,
           intervalMs: settings.diagnostics.resourceSampleMs,
+          snapshotIntervalMs: settings.diagnostics.resourceSnapshotMs,
           snapshots,
           onError: (error) => diagnostics.log('Traefik binary resource sample failed.', {
             level: 'warn',
