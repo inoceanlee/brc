@@ -53,7 +53,7 @@ test('no arguments show status summary and command help', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /BRC unified CLI/);
-  assert.match(result.stdout, /brc status/);
+  assert.match(result.stdout, /status \[--json\]/);
 });
 
 test('duration parsing accepts millisecond, second, minute, and bare millisecond values', () => {
@@ -103,7 +103,7 @@ test('top-level help lists commands without a repeated brc prefix and states the
     .filter((line) => line.trim());
   assert.ok(commandRows.length >= 14, result.stdout);
   for (const row of commandRows) assert.doesNotMatch(row, /^\s*brc\s/);
-  const outputFlag = lines.find((line) => line.includes('--output'));
+  const outputFlag = lines.find((line) => line.includes('--output <table|plain|json|yaml>'));
   assert.ok(outputFlag, result.stdout);
   assert.match(outputFlag, /default: table/);
 });
