@@ -1,14 +1,9 @@
-import { createRequire } from 'node:module';
 import path from 'node:path';
-import { readSettingsText } from 'brc-shared';
+import { createYamlSettingsCodec, readSettingsText } from 'brc-shared';
 import type { BrcPaths } from './paths.js';
 import { resolveSettings, type ResolvedSettings } from './settings.js';
 
-interface YamlParser {
-  safeLoad(source: string): unknown;
-}
-
-const requireFromHere = createRequire(import.meta.url);
+const codec = createYamlSettingsCodec();
 
 export interface LoadedSettings extends ResolvedSettings {
   rawContents: string | null;
@@ -29,10 +24,9 @@ function errorCode(error: unknown): string | undefined {
 
 async function readConfigFile(filename: string, env: NodeJS.ProcessEnv): Promise<LoadedSettings> {
   const rawContents = await readSettingsText(filename);
-  const yaml = requireFromHere('js-yaml') as YamlParser;
   let document: unknown;
   try {
-    document = yaml.safeLoad(rawContents);
+    document = codec.parse(rawContents);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new InvalidConfigurationFileError(`Invalid YAML in ${filename}: ${detail}`, { cause: error });
