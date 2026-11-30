@@ -582,8 +582,11 @@ async function main(): Promise<void> {
   });
   const settings = settingsManager.snapshot();
   lifecycleLock.updateWaitSettings({ waitMs: settings.runtime.lockWaitMs, pollMs: settings.runtime.lockPollMs });
+  const diagnosticsEnabled = settings.diagnostics.enabled
+    && parsed?.name !== 'uninstall'
+    && !(isReadOnlyCommand(parsed) && parsed?.name !== 'diagnose');
   const diagnostics = await createProcessDiagnostics(
-    'cli', String(process.pid), settings, paths, settings.diagnostics.enabled && parsed?.name !== 'uninstall',
+    'cli', String(process.pid), settings, paths, diagnosticsEnabled,
   );
   const processes = new ProcessManager(paths, {
     startupTimeoutMs: settings.runtime.startupTimeoutMs,
