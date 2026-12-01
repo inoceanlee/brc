@@ -6,7 +6,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { readProductVersion } from './config/product.js';
 import { readDiagnosticLogs, readFunctionDiagnostics, readLatestLifecycle, readLatestStartup, readResourceDiagnostics } from './commands/diagnostics.js';
-import { COMMAND_SPECS, helpText, parseCommand, UsageError, type CliCommandName, type ParsedCommand } from './commands/parser.js';
+import { COMMAND_SPECS, helpData, parseCommand, UsageError, type CliCommandName, type ParsedCommand } from './commands/parser.js';
 import { detectOutputFormat } from './commands/options.js';
 import { installCancellationHandlers, SIGNAL_EXIT_CODES } from './commands/signals.js';
 import { completionScript } from './commands/completion.js';
@@ -216,10 +216,16 @@ async function dispatch(
     throw new UsageError('Traefik update requires release metadata; --offline prevents remote queries.');
   }
   switch (parsed.name) {
-    case 'help':
-      return renderOutput(cliSuccess(parsed.output === 'json'
-        ? { commands: COMMAND_SPECS, version: readProductVersion() }
-        : helpText(parsed.args[0] as CliCommandName | undefined, parsed.helpBrief)), parsed, deps);
+    case 'help': {
+      if (parsed.output === 'json') {
+        return renderOutput(cliSuccess({ commands: COMMAND_SPECS, version: readProductVersion() }), parsed, deps);
+      }
+      const command = parsed.args[0] as CliCommandName | undefined;
+      return renderOutput(cliSuccess(helpData(command, parsed.helpBrief), undefined, {
+        kind: 'help',
+        brief: parsed.helpBrief,
+      }), parsed, deps);
+    }
     case 'version':
       return renderOutput(cliSuccess(parsed.output === 'json'
         ? { version: readProductVersion() } : readProductVersion()), parsed, deps);
