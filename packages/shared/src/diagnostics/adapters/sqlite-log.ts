@@ -175,7 +175,7 @@ export class DiagnosticDatabase {
     readonly connection: DatabaseSync,
     readonly path: string,
     readonly config: DiagnosticsRetentionConfig,
-  ) {}
+  ) { }
 
   transaction<T>(operation: () => T): T {
     this.connection.exec('BEGIN IMMEDIATE');
@@ -217,20 +217,18 @@ function functionStatsColumns(connection: DatabaseSync): Set<string> {
   return new Set(columns.map((column) => column.name));
 }
 
-function migrateSampleColumns(connection: DatabaseSync): void {
-  connection.exec('BEGIN IMMEDIATE');
+function addColumnIfMissing(connection: DatabaseSync, column: string, definition: string): void {
+  if (functionStatsColumns(connection).has(column)) return;
   try {
-    if (!functionStatsColumns(connection).has('sample_rate')) {
-      connection.exec('ALTER TABLE function_stats ADD COLUMN sample_rate REAL NOT NULL DEFAULT 1');
-    }
-    if (!functionStatsColumns(connection).has('sampled_calls')) {
-      connection.exec('ALTER TABLE function_stats ADD COLUMN sampled_calls INTEGER NOT NULL DEFAULT 0');
-    }
-    connection.exec('COMMIT');
+    connection.exec(`ALTER TABLE function_stats ADD COLUMN ${column} ${definition}`);
   } catch (error) {
-    try { connection.exec('ROLLBACK'); } catch { }
-    throw error;
+    if (!functionStatsColumns(connection).has(column)) throw error;
   }
+}
+
+function migrateSampleColumns(connection: DatabaseSync): void {
+  addColumnIfMissing(connection, 'sample_rate', 'REAL NOT NULL DEFAULT 1');
+  addColumnIfMissing(connection, 'sampled_calls', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 export function openDiagnosticDatabase(
@@ -696,7 +694,7 @@ export interface DiagnosticsMaintenanceResult extends DiagnosticsStoreStats {
   rotated: boolean;
 }
 
-export interface SqliteDiagnosticsStoreOptions extends SqliteSnapshotStoreOptions {}
+export interface SqliteDiagnosticsStoreOptions extends SqliteSnapshotStoreOptions { }
 
 export interface TraceQueryFilter {
   commands?: readonly string[];
