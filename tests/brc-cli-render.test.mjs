@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatDataTable, formatErrorBlock, formatGroupTree, formatPreview, formatProgressSummary } from '../packages/shared/dist/cli/adapters/layout/index.js';
+import { formatDataTable, formatDetailPanel, formatErrorBlock, formatGroupTree, formatHelp, formatPreview, formatProgressSummary, formatStatusList } from '../packages/shared/dist/cli/adapters/layout/index.js';
 import { cliFailure, cliSuccess } from '../packages/shared/dist/index.js';
 
 const error = {
@@ -75,4 +75,79 @@ test('progress summary writes one line with all four counts', () => {
   assert.match(output, /1 failure/);
   assert.match(output, /2 skipped/);
   assert.match(output, /0 cancelled/);
+});
+
+test('help layout writes summary, usage, examples, commands, flags, and guide in order', () => {
+  const output = formatHelp({
+    summary: 'Manage clusters.',
+    usage: 'brc clusters <command> [flags]',
+    examples: ['brc clusters list  List all clusters'],
+    commands: [{ label: 'list', description: 'List all clusters' }],
+    flags: [{ label: '-h, --help', description: 'Show help' }],
+    guide: 'Run "brc clusters <command> --help" for details.',
+  });
+  const summaryAt = output.indexOf('Manage clusters.');
+  const usageAt = output.indexOf('Usage:');
+  const examplesAt = output.indexOf('Examples:');
+  const commandsAt = output.indexOf('Commands:');
+  const flagsAt = output.indexOf('Flags:');
+  const guideAt = output.indexOf('Run "brc clusters');
+  assert.ok(summaryAt >= 0 && summaryAt < usageAt);
+  assert.ok(usageAt < examplesAt);
+  assert.ok(examplesAt < commandsAt);
+  assert.ok(commandsAt < flagsAt);
+  assert.ok(flagsAt < guideAt);
+  assert.match(output, /  brc clusters <command> \[flags\]/);
+  assert.match(output, /  list\s+List all clusters/);
+});
+
+test('brief help drops examples and guide but keeps commands and flags', () => {
+  const data = {
+    summary: 'Manage clusters.',
+    usage: 'brc clusters <command> [flags]',
+    examples: ['brc clusters list'],
+    commands: [{ label: 'list', description: 'List all clusters' }],
+    flags: [{ label: '-h, --help', description: 'Show help' }],
+    guide: 'Run "brc clusters <command> --help" for details.',
+  };
+  const output = formatHelp(data, true);
+  assert.equal(output.includes('Examples:'), false);
+  assert.equal(output.includes(data.guide), false);
+  assert.match(output, /Commands:/);
+  assert.match(output, /Flags:/);
+});
+
+test('status list puts symbol and state at the left edge for starting and running rows', () => {
+  const output = formatStatusList([
+    { name: 'auth-service', state: 'starting', detail: 'warming up' },
+    { name: 'api-gateway', state: 'running', detail: '2m ago' },
+  ]);
+  const lines = output.split('\n');
+  assert.match(lines[0], /^· starting/);
+  assert.match(lines[1], /^✓ running/);
+  assert.match(lines[0], /auth-service/);
+  assert.match(lines[1], /2m ago/);
+});
+
+test('detail panel places scalar keys before an indented stages section', () => {
+  const output = formatDetailPanel({
+    component: 'relay',
+    status: 'ok',
+    stages: [
+      { name: 'boot', duration: '1s' },
+      { name: 'ready', duration: '2s' },
+    ],
+  }, 80);
+  const componentAt = output.indexOf('component:');
+  const statusAt = output.indexOf('status:');
+  const stagesAt = output.indexOf('Stages:');
+  assert.ok(componentAt >= 0 && componentAt < stagesAt);
+  assert.ok(statusAt >= 0 && statusAt < stagesAt);
+  assert.match(output, /Stages:\n  boot 1s\n  ready 2s/);
+  assert.match(output, /component:\s+relay/);
+});
+
+test('detail panel moves long scalar values to an indented continuation line', () => {
+  const output = formatDetailPanel({ description: 'x'.repeat(90) }, 40);
+  assert.match(output, /^description:\n  x{90}$/);
 });
