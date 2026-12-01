@@ -1,3 +1,5 @@
+import type { Shape } from './shape.js';
+
 export type CliExitCode = 0 | 1 | 2 | 3 | 4 | 5 | 130 | 143;
 
 export interface CliError {
@@ -16,12 +18,13 @@ export interface CliResult<T = unknown> {
   data?: T;
   error?: CliError;
   diagnostics?: readonly string[];
+  shape?: Shape;
 }
 
-export function cliSuccess<T>(data: T, diagnostics?: readonly string[]): CliResult<T> {
-  return { status: 'success', data, ...(diagnostics ? { diagnostics } : {}) };
+export function cliSuccess<T>(data: T, diagnostics?: readonly string[], shape?: Shape): CliResult<T> {
+  return { status: 'success', data, ...(diagnostics ? { diagnostics } : {}), ...(shape ? { shape } : {}) };
 }
 
-export function cliFailure(error: CliError, diagnostics?: readonly string[]): CliResult<never> {
-  return { status: 'error', error, ...(diagnostics ? { diagnostics } : {}) };
+export function cliFailure(error: CliError, diagnostics?: readonly string[], shape?: Shape): CliResult<never> {
+  return { status: 'error', error, ...(diagnostics ? { diagnostics } : {}), ...(shape ? { shape } : {}) };
 }

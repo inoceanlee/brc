@@ -9,6 +9,7 @@ export * from './config/adapters/file-lock.js';
 export * from './config/adapters/file-settings-lock.js';
 export * from './contracts/ports.js';
 export * from './cli/core/result.js';
+export * from './cli/core/shape.js';
 export * from './cli/core/duration.js';
 export * from './cli/core/suggest.js';
 export * from './cli/core/display-width.js';
