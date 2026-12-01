@@ -107,7 +107,7 @@ async function makeManagedRelay(t) {
   const spec = { name: 'relay', entrypoint, workspaceRoot: harness.root, cwd: harness.root, env: {} };
   const manager = new ProcessManager(harness.paths, { startupTimeoutMs: 3000, shutdownTimeoutMs: 300, pollIntervalMs: 25 });
   t.after(async () => {
-    await manager.stop(spec).catch(() => {});
+    await manager.stop(spec).catch(() => { });
     await rm(harness.root, { recursive: true, force: true });
   });
   return { ...harness, entrypoint, spec, manager };
@@ -249,7 +249,7 @@ test('preserves PID-reused and corrupt records without stopping either process',
   assert.ok(report.preserved.some((item) => item.path === recordPath));
   assert.ok(report.preserved.some((item) => item.path === corruptPath));
   await writeFile(recordPath, original);
-  await harness.manager.stop(harness.spec).catch(() => {});
+  await harness.manager.stop(harness.spec).catch(() => { });
 });
 
 test('cleanup preserves a previous-boot record when its live PID identity differs', async (t) => {
@@ -310,8 +310,10 @@ test('removes a valid process record only after its process exits', async (t) =>
   const status = await harness.manager.status(harness.spec);
   assert.ok(status.pid);
   process.kill(status.pid);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if ((await harness.manager.status(harness.spec)).state === 'stopped') break;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let alive = true;
+    try { process.kill(status.pid, 0); } catch { alive = false; }
+    if (!alive && (await harness.manager.status(harness.spec)).state === 'stopped') break;
     await sleep(100);
   }
   const recordFile = path.join(harness.paths.runtime, 'relay.json');
