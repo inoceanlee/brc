@@ -361,12 +361,16 @@ async function dispatch(
       if (parsed.preview) {
         skipAutomaticCleanup();
         const report = await deps.clean(deps.paths, true);
+        const preserved = report?.preserved ?? [];
+        const changes = preserved.map(({ path, reason }) => ({ action: '~', target: `${path}: ${reason}` }));
         return renderOutput(cliSuccess({
           command: 'clean', preview: true,
           scope: 'expired temporary files, logs, stale runtime records, old snapshots and old Traefik versions',
-          summary: { remove: report?.wouldRemove ?? 0 },
-          preserved: report?.preserved ?? [],
-        }), parsed, deps);
+          summary: { remove: report?.wouldRemove ?? 0, '~': changes.length },
+          preserved,
+          changes,
+          ...(changes.length === 0 ? { empty: 'preview: no cleanup changes.' } : {}),
+        }, undefined, { kind: 'preview' }), parsed, deps);
       }
       skipAutomaticCleanup();
       const report = await clean();
@@ -381,17 +385,29 @@ async function dispatch(
     case 'uninstall': {
       if (parsed.preview) {
         skipAutomaticCleanup();
-        const changes = [
-          { action: 'stop', target: 'relay, traefik, agent services' },
-          { action: 'remove', target: deps.paths.data },
-          { action: 'remove', target: deps.paths.config },
-          { action: 'remove', target: 'saved credentials and relay identity database' },
-          { action: 'remove', target: 'global brc package' },
+        const removals = [
+          deps.paths.data,
+          deps.paths.config,
+          'saved credentials and relay identity database',
+          'global brc package',
         ];
+        const table = parsed.output === 'table';
+        const changes = table
+          ? [
+            { action: '+', target: 'uninstall report in the temporary directory' },
+            { action: '~', target: 'relay, traefik, agent services' },
+            ...removals.map((target) => ({ action: '-', target })),
+          ]
+          : [
+            { action: 'stop', target: 'relay, traefik, agent services' },
+            ...removals.map((target) => ({ action: 'remove', target })),
+          ];
         return renderOutput(cliSuccess({
           command: 'uninstall', preview: true, changes,
-          summary: { remove: 4, stop: 1 },
-        }), parsed, deps);
+          summary: table
+            ? { '+': 1, '~': 1, '-': removals.length, stop: 1, remove: removals.length }
+            : { remove: removals.length, stop: 1 },
+        }, undefined, { kind: 'preview' }), parsed, deps);
       }
       skipAutomaticCleanup();
       return completeCommand(await deps.commands.uninstall({
@@ -846,7 +862,13 @@ async function main(): Promise<void> {
         if (parsed?.offline) throw new UsageError('--offline prevents Traefik release lookup and download.');
         if (parsed?.preview) {
           const preview = await traefikManager.previewUpdate(signal);
-          return cliSuccess({ command: 'update', component: 'traefik', preview: true, ...preview });
+          const changes = preview.changed
+            ? [{ action: '~', target: `traefik: ${preview.current} -> ${preview.target}` }]
+            : [];
+          return cliSuccess({
+            command: 'update', component: 'traefik', preview: true, ...preview, changes,
+            ...(changes.length === 0 ? { empty: `preview: Traefik ${preview.current} is current.` } : {}),
+          }, undefined, { kind: 'preview' });
         }
         const previous = await traefikManager.currentVersion();
         await traefikManager.update(signal);

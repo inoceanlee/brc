@@ -212,3 +212,50 @@ test('unknown config subcommands and flags suggest the nearest name', () => {
     (error) => error.exitCode === 2 && /Did you mean "--timing"\?/.test(error.message),
   );
 });
+
+test('config preview lists the changed key under the change action', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'brc-preview-changes-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = invokeWithRoot(['config', 'set', 'proxy.rate.average', '20', '--preview'], root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /~:\n  - proxy\.rate\.average: .* -> 20/);
+});
+
+test('clean preview prints a grouped summary and no inline JSON object', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'brc-clean-changes-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = invokeWithRoot(['clean', '--preview'], root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^preview: clean\nsummary: [^\n]+\n~:\n  - /);
+  assert.doesNotMatch(result.stdout, /^\{/);
+  assert.doesNotMatch(result.stdout, /\{"path"/);
+});
+
+test('update traefik preview on an uninstalled root keeps the four-part error block', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'brc-update-preview-error-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = invokeWithRoot(['update', 'traefik', '--preview'], root);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /^error: /m);
+  assert.match(result.stderr, /^  --> /m);
+  assert.match(result.stderr, /^   \| /m);
+  assert.match(result.stderr, /^help: /m);
+  assert.doesNotMatch(result.stdout, /preview:/);
+});
+
+test('uninstall preview prints add, change and remove groups with counts', () => {
+  const result = invoke(['uninstall', '--preview']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /summary: [^\n]*\+ \d+[^\n]*~ \d+[^\n]*- \d+/);
+  assert.match(result.stdout, /^\+:$/m);
+  assert.match(result.stdout, /^~:$/m);
+  assert.match(result.stdout, /^-:$/m);
+});
+
+test('preview with no changes prints one empty message and exits zero', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'brc-empty-preview-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = invokeWithRoot(['config', 'apply', '--preview'], root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^preview: no configuration changes\.\n?$/);
+});
