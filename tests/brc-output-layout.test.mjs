@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { displayWidth } from '../packages/shared/dist/cli/core/display-width.js';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const cliEntry = fileURLToPath(new URL('../packages/cli/dist/cli.js', import.meta.url));
+const cliUrl = JSON.stringify(pathToFileURL(cliEntry).href);
+
+function runCli(args, dataRoot) {
+  const inheritedEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BRC_')));
+  return spawnSync(process.execPath, [cliEntry, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...inheritedEnv, BRC_DATA_ROOT: dataRoot },
+  });
+}
 
 test('wide characters count as two display columns', () => {
   assert.equal(displayWidth('中文'), 4);
@@ -119,4 +136,53 @@ test('function table keeps sampling rate column in table and card layouts', asyn
   assert.match(wide, /sampleRate/);
   assert.match(wide, /0\.0625/);
   assert.match(narrow, /sampleRate: 0\.0625/);
+});
+
+test('status prints a stopped row with the symbol and state at the left edge', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-layout-status-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = runCli(['status'], root);
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.split(/\r?\n/);
+  assert.ok(lines.some((line) => line.startsWith('✗ stopped')), result.stdout);
+  for (const name of ['relay', 'traefik', 'agent']) assert.match(result.stdout, new RegExp(`\\b${name}\\b`));
+});
+
+test('status JSON keeps service records and carries no shape', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-layout-status-json-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = runCli(['status', '--json'], root);
+  assert.equal(result.status, 0, result.stderr);
+  const data = JSON.parse(result.stdout);
+  assert.ok(Array.isArray(data.services));
+  for (const service of data.services) {
+    assert.deepEqual(Object.keys(service).sort(), ['detail', 'name', 'pid', 'state']);
+  }
+  assert.equal(Object.hasOwn(data, 'shape'), false);
+});
+
+test('stop closing summary uses the status list', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-layout-stop-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = runCli(['stop'], root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.split(/\r?\n/).some((line) => line.startsWith('✗ stopped')), result.stdout);
+});
+
+test('status result carries a status-list shape and degraded maps to an informative failure', () => {
+  const body = `
+import { serviceStatusResult } from ${cliUrl};
+const stopped = serviceStatusResult([{ name: 'relay', state: 'stopped', pid: null, detail: 'No managed process record.' }]);
+const degraded = serviceStatusResult([{ name: 'relay', state: 'degraded', pid: 42, detail: 'health probe failed' }]);
+console.log(JSON.stringify({ stopped, degraded }));
+`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', body], { encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  const { stopped, degraded } = JSON.parse(result.stdout.trim());
+  assert.equal(stopped.status, 'success');
+  assert.equal(stopped.shape.kind, 'status-list');
+  assert.equal(stopped.data[0].state, 'stopped');
+  assert.equal(degraded.status, 'error');
+  assert.equal(degraded.error.exitCode, 1);
+  assert.match(degraded.error.message, /relay: health probe failed/);
 });

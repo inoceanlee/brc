@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { createDiagnosticsRuntime, createManagedLog, DiagnosticSession, FunctionTiming, installFunctionProbe, clearEarlyProbe, NodeResourceSampler, TraceRecorder, FileSettingsLock, SqliteDiagnosticsStore, cliSuccess, cliFailure, renderCliResult, diagnosticsRetentionConfig, resolveDiagnosticsDbPath, resolvePublicUrl, snapshotStaleAfterMs, type CliExitCode, type CliResult, type DiagnosticSnapshot, type TraceSummary } from 'brc-shared';
+import { createDiagnosticsRuntime, createManagedLog, DiagnosticSession, FunctionTiming, installFunctionProbe, clearEarlyProbe, NodeResourceSampler, TraceRecorder, FileSettingsLock, SqliteDiagnosticsStore, cliSuccess, cliFailure, renderCliResult, diagnosticsRetentionConfig, resolveDiagnosticsDbPath, resolvePublicUrl, snapshotStaleAfterMs, type CliExitCode, type CliResult, type DiagnosticSnapshot, type StatusRow, type TraceSummary } from 'brc-shared';
 import { lstat, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { readProductVersion } from './config/product.js';
@@ -35,6 +35,7 @@ import { readManagedLog } from './adapters/storage/logs.js';
 import { TraefikManager } from './adapters/traefik/manager.js';
 import { runManagedTraefikService } from './adapters/traefik/runtime.js';
 import { RelayDatabase } from './adapters/storage/relay-database.js';
+import type { ServiceStatus } from './core/lifecycle/ports.js';
 import { TraefikProgress } from './adapters/terminal/progress.js';
 
 async function createProcessDiagnostics(
@@ -85,6 +86,25 @@ async function createProcessDiagnostics(
 
 export type CliLogComponent = 'relay' | 'agent' | 'traefik' | 'cli';
 type CommandResult = number | void | CliResult;
+
+function statusRows(statuses: readonly ServiceStatus[]): StatusRow[] {
+  return statuses.map(({ name, state, detail }) => ({ name, state, detail }));
+}
+
+export function serviceStatusResult(statuses: readonly ServiceStatus[]): CliResult<StatusRow[]> {
+  const degraded = statuses.filter((status) => status.state === 'degraded');
+  if (degraded.length) {
+    const reasons = degraded.map((status) => `${status.name}: ${status.detail}`).join('; ');
+    return cliFailure({
+      code: 'SERVICE_DEGRADED',
+      exitCode: 1,
+      message: `One or more services are degraded: ${reasons}`,
+      run: 'brc status',
+      retryable: true,
+    }, undefined, { kind: 'error' });
+  }
+  return cliSuccess(statusRows(statuses), undefined, { kind: 'status-list' });
+}
 
 const READ_ONLY_CONFIG_ACTIONS = new Set(['show', 'get', 'path']);
 
@@ -730,8 +750,8 @@ async function main(): Promise<void> {
           lockSpan?.end('failed');
           throw error;
         }
-        const agent = (await time('post-start-status', () => serviceManager.status()))
-          .find((item) => item.name === 'agent');
+        const postStatuses = await time('post-start-status', () => serviceManager.status());
+        const agent = postStatuses.find((item) => item.name === 'agent');
         let pairing: { url: string; code: string } | undefined;
         let pairingFailure: string | undefined;
         if (agent?.state === 'pairing') {
@@ -753,13 +773,16 @@ async function main(): Promise<void> {
             : 'BRC services started.';
         if (parsed?.output === 'table') {
           deps.write(message);
-          return 0;
+          return cliSuccess(statusRows(postStatuses), undefined, { kind: 'status-list' });
         }
         return cliSuccess({ command: 'start', status: 'success', message, ...(pairing ? { pairing } : {}) });
       },
       stop: async (signal) => {
         await time('services-stop', () => serviceManager.stop(signal));
-        if (parsed?.output === 'table') deps.write('BRC services stopped.');
+        if (parsed?.output === 'table') {
+          deps.write('BRC services stopped.');
+          return cliSuccess(statusRows(await serviceManager.status()), undefined, { kind: 'status-list' });
+        }
         return 0;
       },
       restart: async (signal) => {
@@ -777,17 +800,13 @@ async function main(): Promise<void> {
             throw error;
           }
         }, signal));
-        if (parsed?.output === 'table') deps.write('BRC services restarted.');
+        if (parsed?.output === 'table') {
+          deps.write('BRC services restarted.');
+          return cliSuccess(statusRows(await serviceManager.status()), undefined, { kind: 'status-list' });
+        }
         return 0;
       },
-      status: async () => {
-        const statuses = await serviceManager.status();
-        for (const status of statuses) {
-          const pid = status.pid === null ? '' : ` PID ${status.pid}`;
-          deps.write(`${status.name}: ${status.state}${pid} — ${status.detail}`);
-        }
-        return statuses.some((status) => status.state === 'degraded') ? 1 : 0;
-      },
+      status: async () => serviceStatusResult(await serviceManager.status()),
       logs: maintenanceCommands.logs,
       config: async (configArgs, options) => runConfigCommand(configArgs, {
         manager: settingsManager,
