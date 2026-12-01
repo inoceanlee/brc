@@ -7,7 +7,8 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { completionResult, logsResult } from '../packages/cli/dist/cli.js';
+import { completionResult, logsResult, runCli } from '../packages/cli/dist/cli.js';
+import { TraefikProgress } from '../packages/cli/dist/adapters/terminal/progress.js';
 import { runConfigCommand } from '../packages/cli/dist/commands/config.js';
 import { diagnosticLogResult, functionDiagnosticResult, resourceDiagnosticResult, startupDiagnosticResult } from '../packages/cli/dist/commands/diagnostics.js';
 import { LifecycleLock } from '../packages/cli/dist/adapters/storage/lock.js';
@@ -354,4 +355,77 @@ test('diagnose logs omits the stack by default and shows it with verbose or debu
     assert.equal(detailed.status, 0, detailed.stderr);
     assert.match(detailed.stdout, /STACK_MARKER/);
   }
+});
+
+test('cleanup summarizes preserved items unless verbose is set', async () => {
+  const paths = { root: 'root', traefik: 'traefik', config: 'config', data: 'data', runtime: 'runtime', logs: 'logs', tmp: 'tmp' };
+  const preserved = Array.from({ length: 5 }, (_, index) => ({ path: `preserved-${index}`, reason: 'identity unknown' }));
+  const report = { removed: 0, bytesRemoved: 0, wouldRemove: 0, failures: [], preserved };
+  const invoke = async (args) => {
+    const errors = [];
+    const code = await runCli(args, {
+      paths,
+      commands: {},
+      clean: async () => report,
+      write: () => {},
+      writeError: (message) => errors.push(message),
+    });
+    return { code, errors: errors.join('\n') };
+  };
+
+  const plain = await invoke(['clean']);
+  assert.equal(plain.code, 0);
+  assert.match(plain.errors, /BRC cleanup preserved 5 items \(run brc clean --verbose for details\)/);
+  for (const item of preserved) assert.doesNotMatch(plain.errors, new RegExp(item.path));
+
+  const verbose = await invoke(['clean', '--verbose']);
+  assert.equal(verbose.code, 0);
+  for (const item of preserved) assert.match(verbose.errors, new RegExp(item.path));
+});
+
+test('runtime error with --debug includes the stack below the fix suggestion', async () => {
+  const paths = { root: 'root', traefik: 'traefik', config: 'config', data: 'data', runtime: 'runtime', logs: 'logs', tmp: 'tmp' };
+  const boom = Object.assign(new Error('runtime failure'), { exitCode: 1, stack: 'Error: runtime failure\n  at DEBUG_STACK_MARKER' });
+  const invoke = async (args) => {
+    const errors = [];
+    const code = await runCli(args, {
+      paths,
+      commands: { status: async () => { throw boom; } },
+      clean: async () => undefined,
+      write: () => {},
+      writeError: (message) => errors.push(message),
+    });
+    return { code, errors: errors.join('\n') };
+  };
+
+  const plain = await invoke(['status']);
+  assert.equal(plain.code, 1);
+  assert.doesNotMatch(plain.errors, /DEBUG_STACK_MARKER/);
+
+  const debug = await invoke(['status', '--debug']);
+  assert.equal(debug.code, 1);
+  assert.match(debug.errors, /DEBUG_STACK_MARKER/);
+  const lines = debug.errors.trimEnd().split('\n');
+  const helpIndex = lines.findIndex((line) => line.startsWith('help:'));
+  const stackIndex = lines.findIndex((line) => line === 'Error: runtime failure');
+  assert.ok(helpIndex >= 0 && stackIndex > helpIndex);
+});
+
+test('terminal progress end line uses the shared summary layout', () => {
+  const writes = [];
+  const output = {
+    isTTY: true,
+    write: (text, callback) => {
+      writes.push(text);
+      callback?.();
+      return true;
+    },
+  };
+  const progress = new TraefikProgress(output, { enabled: true, color: false });
+  progress.report({ operation: 'update', stage: 'release', status: 'started' });
+  progress.report({ operation: 'update', stage: 'release', status: 'completed' });
+  progress.report({ operation: 'update', stage: 'download', status: 'started' });
+  progress.report({ operation: 'update', stage: 'download', status: 'failed' });
+  progress.finish();
+  assert.equal(writes.at(-1), `${formatProgressSummary({ success: 1, failure: 1, skipped: 0, cancelled: 0 })}\n`);
 });

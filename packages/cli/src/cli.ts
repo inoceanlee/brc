@@ -231,7 +231,7 @@ function renderFailure(error: unknown, parsed: ParsedCommand | undefined, format
     retryable: exitCode === 1,
     ...(details ? { details } : {}),
   });
-  return renderCliResult(failure, { format, verbose: parsed?.verbose, quiet: parsed?.quiet, width: process.stdout.columns || 80 }, {
+  return renderCliResult(failure, { format, verbose: parsed?.verbose, debug: parsed?.debug, quiet: parsed?.quiet, width: process.stdout.columns || 80 }, {
     stdout: deps.write,
     stderr: (value) => deps.writeError(value.trimEnd()),
   });
@@ -459,7 +459,11 @@ export async function runCli(args: string[], deps: CliDependencies): Promise<num
       && (report.removed || report.failures.length || report.preserved.length)) {
       deps.writeError(`BRC cleanup: removed ${report.removed} items, freed ${report.bytesRemoved} bytes.`);
       for (const failure of report.failures) deps.writeError(`BRC cleanup failed: ${failure.path}: ${failure.reason}`);
-      for (const preserved of report.preserved) deps.writeError(`BRC cleanup preserved ${preserved.path}: ${preserved.reason}`);
+      if (parsed?.verbose) {
+        for (const preserved of report.preserved) deps.writeError(`BRC cleanup preserved ${preserved.path}: ${preserved.reason}`);
+      } else if (report.preserved.length) {
+        deps.writeError(`BRC cleanup preserved ${report.preserved.length} items (run brc clean --verbose for details)`);
+      }
     }
     if ((report.failures.length || report.preserved.length) && parsed?.name !== 'clean'
       && (parsed?.output ?? (requestedJson ? 'json' : 'table')) === 'json') {
@@ -906,7 +910,7 @@ async function main(): Promise<void> {
     commandPromise = runCli(process.argv.slice(2), deps);
     process.exitCode = await commandPromise;
   } finally {
-    progress.stop();
+    progress.finish();
     removeCancellation();
     await diagnostics.stop();
   }
