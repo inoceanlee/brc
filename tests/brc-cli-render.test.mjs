@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatDataTable, formatDetailPanel, formatErrorBlock, formatGroupTree, formatHelp, formatPreview, formatProgressSummary, formatStatusList } from '../packages/shared/dist/cli/adapters/layout/index.js';
-import { cliFailure, cliSuccess } from '../packages/shared/dist/index.js';
+import { cliFailure, cliSuccess, renderCliResult } from '../packages/shared/dist/index.js';
 
 const error = {
   code: 'TEST_ERROR',
@@ -10,6 +10,124 @@ const error = {
   run: 'brc status',
   retryable: false,
 };
+
+function captureStreams() {
+  const stdout = [];
+  const stderr = [];
+  return {
+    stdout,
+    stderr,
+    streams: {
+      stdout: (text) => stdout.push(text),
+      stderr: (text) => stderr.push(text),
+    },
+  };
+}
+
+test('status-list shape writes a symbol and state at the left edge', () => {
+  const capture = captureStreams();
+  const result = cliSuccess([{ name: 'api-gateway', state: 'running', detail: 'ready' }], undefined, { kind: 'status-list' });
+  const code = renderCliResult(result, { format: 'table', width: 80 }, capture.streams);
+  assert.equal(code, 0);
+  assert.match(capture.stdout.join(''), /^✓ running/);
+});
+
+test('error shape writes a four-part error block to stderr', () => {
+  const capture = captureStreams();
+  const result = cliFailure(error, undefined, { kind: 'error' });
+  const code = renderCliResult(result, { format: 'table' }, capture.streams);
+  assert.equal(code, 1);
+  const lines = capture.stderr.join('').trimEnd().split('\n');
+  assert.equal(lines.length, 4);
+  assert.match(lines[0], /^error: test failure$/);
+  assert.match(lines[3], /^help: brc status$/);
+});
+
+test('json format with a shape serializes only result data', () => {
+  const capture = captureStreams();
+  const result = cliSuccess({ value: 1 }, undefined, { kind: 'detail-panel' });
+  renderCliResult(result, { format: 'json' }, capture.streams);
+  assert.equal(capture.stdout.join(''), '{"value":1}\n');
+});
+
+test('yaml and plain formats serialize only result data', () => {
+  const yamlCapture = captureStreams();
+  renderCliResult(cliSuccess({ value: 1 }, undefined, { kind: 'status-list' }), {
+    format: 'yaml',
+    stringifyYaml: (data) => JSON.stringify(data),
+  }, yamlCapture.streams);
+  assert.equal(yamlCapture.stdout.join(''), '{"value":1}\n');
+  const plainCapture = captureStreams();
+  renderCliResult(cliSuccess({ value: 1 }, undefined, { kind: 'status-list' }), { format: 'plain' }, plainCapture.streams);
+  assert.equal(plainCapture.stdout.join(''), 'value: 1\n');
+});
+
+test('debug option shows the stack below the fix suggestion', () => {
+  const capture = captureStreams();
+  const stack = 'Error: test at handler';
+  const result = cliFailure({ ...error, details: { stack } }, undefined, { kind: 'error' });
+  renderCliResult(result, { format: 'table', debug: true }, capture.streams);
+  const lines = capture.stderr.join('').trimEnd().split('\n');
+  assert.equal(lines.length, 5);
+  assert.equal(lines[4], stack);
+});
+
+test('help shape honors the brief flag', () => {
+  const capture = captureStreams();
+  const data = {
+    summary: 'Manage clusters.',
+    usage: 'brc clusters <command>',
+    examples: ['brc clusters list'],
+    commands: [{ label: 'list', description: 'List all clusters' }],
+    flags: [],
+    guide: 'See the guide.',
+  };
+  renderCliResult(cliSuccess(data, undefined, { kind: 'help', brief: true }), { format: 'table' }, capture.streams);
+  const output = capture.stdout.join('');
+  assert.match(output, /Commands:/);
+  assert.equal(output.includes('Examples:'), false);
+  assert.equal(output.includes('See the guide.'), false);
+});
+
+test('detail-panel shape renders scalar keys and nested stages', () => {
+  const capture = captureStreams();
+  const data = { component: 'relay', stages: [{ name: 'boot', duration: '1s' }] };
+  renderCliResult(cliSuccess(data, undefined, { kind: 'detail-panel' }), { format: 'table', width: 80 }, capture.streams);
+  const output = capture.stdout.join('');
+  assert.match(output, /component:\s+relay/);
+  assert.match(output, /Stages:\n  boot 1s/);
+});
+
+test('preview shape routes preview data even without a preview marker', () => {
+  const capture = captureStreams();
+  const data = { command: 'apply', changes: [{ action: 'add', target: 'config' }] };
+  renderCliResult(cliSuccess(data, undefined, { kind: 'preview' }), { format: 'table' }, capture.streams);
+  assert.match(capture.stdout.join(''), /^preview: apply\nsummary: add 1\nadd:\n  - config\n/);
+});
+
+test('group-tree shape prints grouped items under their titles', () => {
+  const capture = captureStreams();
+  const data = [{ group: 'auth', items: ['token issued'] }];
+  renderCliResult(cliSuccess(data, undefined, { kind: 'group-tree' }), { format: 'table' }, capture.streams);
+  assert.match(capture.stdout.join(''), /^auth\n  token issued\n$/);
+});
+
+test('progress-summary shape prints the four completion counts', () => {
+  const capture = captureStreams();
+  const data = { success: 3, failure: 1, skipped: 2, cancelled: 0 };
+  renderCliResult(cliSuccess(data, undefined, { kind: 'progress-summary' }), { format: 'table' }, capture.streams);
+  assert.match(capture.stdout.join(''), /^summary: 3 success, 1 failure, 2 skipped, 0 cancelled\n$/);
+});
+
+test('data-table shape and unshaped results share the table layout', () => {
+  const data = [{ name: 'api', state: 'running' }];
+  const shaped = captureStreams();
+  renderCliResult(cliSuccess(data, undefined, { kind: 'data-table' }), { format: 'table', width: 80 }, shaped.streams);
+  const unshaped = captureStreams();
+  renderCliResult(cliSuccess(data), { format: 'table', width: 80 }, unshaped.streams);
+  assert.equal(shaped.stdout.join(''), unshaped.stdout.join(''));
+  assert.match(shaped.stdout.join(''), /^name\s+state\n/);
+});
 
 test('cliSuccess carries the requested shape and omits it otherwise', () => {
   const shaped = cliSuccess({ value: 1 }, undefined, { kind: 'status-list' });
