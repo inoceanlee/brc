@@ -1,7 +1,9 @@
 import type { BrcPaths } from '../config/paths.js';
 import { readManagedLog } from '../adapters/storage/logs.js';
 import {
+  cliSuccess,
   snapshotStateLabel,
+  type CliResult,
   type DiagnosticEvent,
   type DiagnosticQueryFilter,
   type DiagnosticSnapshotPort,
@@ -38,6 +40,34 @@ export interface StartupDiagnosticResult {
   state: 'missing' | 'recorded';
   summary: Record<string, unknown> | TraceSummary | null;
 }
+export function diagnosticLogResult(events: readonly DiagnosticEvent[], showStack: boolean): CliResult<DiagnosticEvent[]> {
+  const rows = showStack ? [...events] : events.map((event) => Object.fromEntries(
+    Object.entries(event).filter(([key]) => key !== 'stack'),
+  ) as DiagnosticEvent);
+  return cliSuccess(rows, undefined, { kind: 'data-table' });
+}
+
+export function functionDiagnosticResult(rows: readonly FunctionDiagnosticRow[]): CliResult {
+  const message = 'No function statistics are available. Start a managed service with diagnostics enabled.';
+  return cliSuccess(rows.length ? [...rows] : [{ message }], undefined, { kind: 'data-table' });
+}
+
+export function resourceDiagnosticResult(rows: readonly ResourceDiagnosticRow[]): CliResult {
+  const message = 'No resource samples are available. Start a managed service with diagnostics enabled.';
+  return cliSuccess(rows.length ? [...rows] : [{ message }], undefined, { kind: 'data-table' });
+}
+
+export function startupDiagnosticResult(
+  result: StartupDiagnosticResult,
+  target: 'startup' | 'lifecycle',
+): CliResult<StartupDiagnosticResult & { message?: string }> {
+  if (result.summary) return cliSuccess(result, undefined, { kind: 'detail-panel' });
+  const message = target === 'lifecycle'
+    ? 'No lifecycle diagnosis has been recorded.'
+    : 'No startup diagnosis has been recorded.';
+  return cliSuccess({ ...result, message }, undefined, { kind: 'detail-panel' });
+}
+
 
 export interface FunctionDiagnosticRow {
   service: string;

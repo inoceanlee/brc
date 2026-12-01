@@ -5,7 +5,7 @@ import { createDiagnosticsRuntime, createManagedLog, DiagnosticSession, Function
 import { lstat, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { readProductVersion } from './config/product.js';
-import { readDiagnosticLogs, readFunctionDiagnostics, readLatestLifecycle, readLatestStartup, readResourceDiagnostics } from './commands/diagnostics.js';
+import { diagnosticLogResult, functionDiagnosticResult, readDiagnosticLogs, readFunctionDiagnostics, readLatestLifecycle, readLatestStartup, readResourceDiagnostics, resourceDiagnosticResult, startupDiagnosticResult } from './commands/diagnostics.js';
 import { COMMAND_SPECS, helpData, parseCommand, UsageError, type CliCommandName, type ParsedCommand } from './commands/parser.js';
 import { detectOutputFormat } from './commands/options.js';
 import { installCancellationHandlers, SIGNAL_EXIT_CODES } from './commands/signals.js';
@@ -106,6 +106,19 @@ export function serviceStatusResult(statuses: readonly ServiceStatus[]): CliResu
   return cliSuccess(statusRows(statuses), undefined, { kind: 'status-list' });
 }
 
+export interface LogGroup {
+  group: string;
+  lines: string[];
+}
+
+export function logsResult(groups: readonly LogGroup[]): CliResult<LogGroup[]> {
+  return cliSuccess([...groups], undefined, { kind: 'group-tree' });
+}
+
+export function completionResult(shell?: string): CliResult<string> {
+  return cliSuccess(completionScript(shell as 'powershell' | 'bash' | 'zsh' | 'fish'), undefined, { kind: 'group-tree' });
+}
+
 const READ_ONLY_CONFIG_ACTIONS = new Set(['show', 'get', 'path']);
 
 function isReadOnlyCommand(parsed: ParsedCommand | undefined): boolean {
@@ -173,6 +186,7 @@ function renderOutput(result: CliResult, parsed: ParsedCommand, deps: CliDepende
   return renderCliResult(result, {
     format: parsed.output,
     quiet: parsed.quiet,
+    debug: parsed.debug,
     verbose: parsed.verbose,
     width: process.stdout.columns || 80,
     stringifyYaml: (value) => yaml.safeDump(value),
@@ -250,25 +264,27 @@ async function dispatch(
       return renderOutput(cliSuccess(parsed.output === 'json'
         ? { version: readProductVersion() } : readProductVersion()), parsed, deps);
     case 'completion':
-      return renderOutput(cliSuccess(completionScript(parsed.args[0] as 'powershell' | 'bash' | 'zsh' | 'fish')), parsed, deps);
+      return renderOutput(completionResult(parsed.args[0] as 'powershell' | 'bash' | 'zsh' | 'fish'), parsed, deps);
     case 'diagnose': {
       if (parsed.diagnose === 'logs') {
         const rows = await readDiagnosticLogs(deps.paths, parsed.diagnoseFilter ?? {});
+        if (parsed.output === 'table') {
+          const showStack = parsed.verbose === true || parsed.debug === true;
+          return renderOutput(diagnosticLogResult(rows, showStack), parsed, deps);
+        }
         return renderOutput(cliSuccess(rows), parsed, deps);
       }
       if (parsed.diagnose === 'functions' || parsed.diagnose === 'resources') {
         const store = await snapshotStore(deps.paths);
         try {
-          const rows = parsed.diagnose === 'functions'
-            ? await readFunctionDiagnostics(store.snapshots)
-            : await readResourceDiagnostics(store.snapshots);
-          if (rows.length === 0 && parsed.output !== 'table') {
-            return renderOutput(cliSuccess([]), parsed, deps);
+          if (parsed.diagnose === 'functions') {
+            const rows = await readFunctionDiagnostics(store.snapshots);
+            if (rows.length === 0 && parsed.output !== 'table') return renderOutput(cliSuccess([]), parsed, deps);
+            return renderOutput(functionDiagnosticResult(rows), parsed, deps);
           }
-          const message = parsed.diagnose === 'functions'
-            ? 'No function statistics are available. Start a managed service with diagnostics enabled.'
-            : 'No resource samples are available. Start a managed service with diagnostics enabled.';
-          return renderOutput(cliSuccess(rows.length ? rows : [{ message }]), parsed, deps);
+          const rows = await readResourceDiagnostics(store.snapshots);
+          if (rows.length === 0 && parsed.output !== 'table') return renderOutput(cliSuccess([]), parsed, deps);
+          return renderOutput(resourceDiagnosticResult(rows), parsed, deps);
         } finally {
           store.close();
         }
@@ -280,12 +296,7 @@ async function dispatch(
         const result = parsed.diagnose === 'lifecycle'
           ? await readLatestLifecycle(deps.paths, query)
           : await readLatestStartup(deps.paths, query);
-        return renderOutput(cliSuccess(result.summary ? result : {
-          ...result,
-          message: parsed.diagnose === 'lifecycle'
-            ? 'No lifecycle diagnosis has been recorded.'
-            : 'No startup diagnosis has been recorded.',
-        }), parsed, deps);
+        return renderOutput(startupDiagnosticResult(result, parsed.diagnose === 'lifecycle' ? 'lifecycle' : 'startup'), parsed, deps);
       } finally {
         query.close();
       }
@@ -319,12 +330,29 @@ async function dispatch(
       }
       return completeCommand(await deps.commands.status(), parsed, deps);
     case 'logs':
-      if (parsed.output !== 'table') {
-        const component = parsed.logComponent ?? 'cli';
-        const contents = await readManagedLog(deps.paths, component);
-        return renderOutput(cliSuccess({ component, lines: contents ? contents.trimEnd().split(/\r?\n/) : [] }), parsed, deps);
+      if (parsed.output === 'table') {
+        const component = parsed.logComponent;
+        const components: readonly CliLogComponent[] = component ? [component] : ['relay', 'agent', 'traefik'];
+        const groups: LogGroup[] = [];
+        let failed = false;
+        for (const name of components) {
+          try {
+            const contents = await readManagedLog(deps.paths, name);
+            if (contents) groups.push({ group: `${name} log`, lines: contents.trimEnd().split(/\r?\n/) });
+          } catch (error) {
+            failed = true;
+            deps.writeError(`${name} log could not be read: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (groups.length === 0) {
+          if (!failed) deps.writeError(component ? `${component} log not found.` : 'No service logs were found.');
+          return failed ? 1 : 0;
+        }
+        return renderOutput(logsResult(groups), parsed, deps);
       }
-      return completeCommand(await deps.commands.logs(parsed.logComponent), parsed, deps);
+      const component = parsed.logComponent ?? 'cli';
+      const contents = await readManagedLog(deps.paths, component);
+      return renderOutput(cliSuccess({ component, lines: contents ? contents.trimEnd().split(/\r?\n/) : [] }), parsed, deps);
     case 'config':
       return completeCommand(await deps.commands.config(parsed.args, { json: parsed.json, preview: parsed.preview, signal: deps.signal }), parsed, deps);
     case 'update':

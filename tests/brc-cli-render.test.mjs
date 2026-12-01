@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatDataTable, formatDetailPanel, formatErrorBlock, formatGroupTree, formatHelp, formatPreview, formatProgressSummary, formatStatusList } from '../packages/shared/dist/cli/adapters/layout/index.js';
 import { cliFailure, cliSuccess, renderCliResult } from '../packages/shared/dist/index.js';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { completionResult, logsResult } from '../packages/cli/dist/cli.js';
+import { runConfigCommand } from '../packages/cli/dist/commands/config.js';
+import { diagnosticLogResult, functionDiagnosticResult, resourceDiagnosticResult, startupDiagnosticResult } from '../packages/cli/dist/commands/diagnostics.js';
+import { LifecycleLock } from '../packages/cli/dist/adapters/storage/lock.js';
+import { LockStore } from '../packages/cli/dist/adapters/storage/lock-store.js';
+import { SettingsManager } from '../packages/cli/dist/config/manager.js';
+import { resolveBrcPaths } from '../packages/cli/dist/config/paths.js';
+import { SqliteDiagnosticLog, resolveDiagnosticsDbPath } from '../packages/shared/dist/index.js';
 
 const error = {
   code: 'TEST_ERROR',
@@ -268,4 +281,77 @@ test('detail panel places scalar keys before an indented stages section', () => 
 test('detail panel moves long scalar values to an indented continuation line', () => {
   const output = formatDetailPanel({ description: 'x'.repeat(90) }, 40);
   assert.match(output, /^description:\n  x{90}$/);
+});
+
+const cliEntry = fileURLToPath(new URL('../packages/cli/dist/cli.js', import.meta.url));
+const cleanEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BRC_')));
+
+async function configFixture(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-shape-config-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { BRC_DATA_ROOT: root };
+  const paths = resolveBrcPaths(env);
+  await mkdir(paths.config, { recursive: true });
+  const lock = new LifecycleLock(paths, new LockStore(paths));
+  const manager = await SettingsManager.load(paths, env, { lock, apply: async () => {} });
+  return { manager, paths };
+}
+
+function invokeCli(root, args) {
+  return spawnSync(process.execPath, [cliEntry, ...args], {
+    encoding: 'utf8', windowsHide: true, timeout: 20000,
+    env: { ...cleanEnvironment, BRC_DATA_ROOT: root },
+  });
+}
+
+test('config show and get results carry the detail-panel shape', async (t) => {
+  const { manager, paths } = await configFixture(t);
+  const show = await runConfigCommand(['show'], { manager, paths });
+  const get = await runConfigCommand(['get', 'services.relayPort'], { manager, paths });
+  assert.equal(show.shape?.kind, 'detail-panel');
+  assert.equal(get.shape?.kind, 'detail-panel');
+});
+
+test('config set and apply preview results carry the preview shape', async (t) => {
+  const { manager, paths } = await configFixture(t);
+  const set = await runConfigCommand(['set', 'services.relayPort', '3100'], { manager, paths, preview: true });
+  const apply = await runConfigCommand(['apply'], { manager, paths, preview: true });
+  assert.equal(set.shape?.kind, 'preview');
+  assert.equal(apply.shape?.kind, 'preview');
+});
+
+test('diagnosis results carry the table and panel shapes', () => {
+  assert.equal(functionDiagnosticResult([]).shape?.kind, 'data-table');
+  assert.equal(resourceDiagnosticResult([]).shape?.kind, 'data-table');
+  assert.equal(diagnosticLogResult([], false).shape?.kind, 'data-table');
+  assert.equal(startupDiagnosticResult({ state: 'missing', summary: null }, 'startup').shape?.kind, 'detail-panel');
+  assert.equal(startupDiagnosticResult({ state: 'missing', summary: null }, 'lifecycle').shape?.kind, 'detail-panel');
+});
+
+test('logs and completion results carry the group-tree shape', () => {
+  assert.equal(logsResult([{ group: 'cli log', lines: ['first'] }]).shape?.kind, 'group-tree');
+  assert.equal(completionResult('bash').shape?.kind, 'group-tree');
+});
+
+test('diagnose logs omits the stack by default and shows it with verbose or debug', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brc-shape-logs-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const log = new SqliteDiagnosticLog({ databasePath: resolveDiagnosticsDbPath(path.join(root, 'data'), {}) });
+  await log.write({
+    level: 'error', component: 'cli', source: { file: 'cli.ts', function: 'main' },
+    message: 'boom', stack: 'STACK_MARKER\n  at main', now: new Date(),
+  });
+  await log.flush();
+  log.close();
+
+  const plain = invokeCli(root, ['diagnose', 'logs', '--component', 'cli']);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /boom/);
+  assert.doesNotMatch(plain.stdout, /STACK_MARKER/);
+
+  for (const flag of ['--verbose', '--debug']) {
+    const detailed = invokeCli(root, ['diagnose', 'logs', '--component', 'cli', flag]);
+    assert.equal(detailed.status, 0, detailed.stderr);
+    assert.match(detailed.stdout, /STACK_MARKER/);
+  }
 });

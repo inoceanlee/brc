@@ -668,7 +668,7 @@ test('public URL persists through separate CLI invocations', async (t) => {
   assert.match(saved.stdout, /restartRequired: true/);
   const loaded = runCliProcess(['config', 'get', 'services.publicUrl'], root);
   assert.equal(loaded.status, 0, loaded.stderr);
-  assert.match(loaded.stdout, /key: services\.publicUrl/);
+  assert.match(loaded.stdout, /key:\s+services\.publicUrl/);
   assert.match(loaded.stdout, /value: https:\/\/brc\.example\.com/);
   assert.match(loaded.stdout, /source: file/);
 });
