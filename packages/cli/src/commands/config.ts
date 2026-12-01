@@ -19,6 +19,21 @@ function usageError(): Error {
   return new ConfigUsageError('Usage: brc config <show|get|set|apply|path> [key] [value].');
 }
 
+type ConfigPreviewChange = { key: string; from: unknown; to: unknown };
+
+function previewValue(value: unknown): string {
+  if (value === undefined || value === null) return '-';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+function toPreviewChange(change: ConfigPreviewChange): ConfigPreviewChange & { action: string; target: string } {
+  return {
+    ...change,
+    action: '~',
+    target: `${change.key}: ${previewValue(change.from)} -> ${previewValue(change.to)}`,
+  };
+}
+
 export async function runConfigCommand(
   args: string[],
   dependencies: ConfigCommandDependencies,
@@ -27,19 +42,19 @@ export async function runConfigCommand(
   switch (command) {
     case 'show': {
       if (args.length !== 1) throw usageError();
-      return cliSuccess(dependencies.manager.entries());
+      return cliSuccess(dependencies.manager.entries(), undefined, { kind: 'data-table' });
     }
     case 'get': {
       if (args.length !== 2 || !keyArgument || !isBrcSettingKey(keyArgument)) throw usageError();
       const { value, source } = dependencies.manager.get(keyArgument);
-      return cliSuccess({ key: keyArgument, value, source });
+      return cliSuccess({ key: keyArgument, value, source }, undefined, { kind: 'detail-panel' });
     }
     case 'set': {
       if (args.length !== 3 || !keyArgument || valueArgument === undefined || !isBrcSettingKey(keyArgument)) throw usageError();
       const value = parseSettingArgument(keyArgument, valueArgument);
       if (dependencies.preview) {
         const current = dependencies.manager.get(keyArgument);
-        return cliSuccess({ preview: true, changes: [{ key: keyArgument, from: current.value, to: value }] });
+        return cliSuccess({ preview: true, changes: [toPreviewChange({ key: keyArgument, from: current.value, to: value })] }, undefined, { kind: 'preview' });
       }
       const result = await dependencies.manager.set(keyArgument, value, dependencies.signal);
       const effective = dependencies.manager.get(keyArgument);
@@ -53,7 +68,12 @@ export async function runConfigCommand(
     case 'apply': {
       if (args.length !== 1) throw usageError();
       if (dependencies.preview) {
-        return cliSuccess({ preview: true, changes: await dependencies.manager.previewApply(dependencies.signal) });
+        const changes = (await dependencies.manager.previewApply(dependencies.signal)).map(toPreviewChange);
+        return cliSuccess({
+          preview: true,
+          changes,
+          ...(changes.length === 0 ? { empty: 'preview: no configuration changes.' } : {}),
+        }, undefined, { kind: 'preview' });
       }
       const result = await dependencies.manager.apply(dependencies.signal);
       return cliSuccess({ applied: true, restartRequired: result.restartRequired });

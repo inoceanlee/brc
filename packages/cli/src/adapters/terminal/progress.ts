@@ -1,4 +1,4 @@
-import { clearProgressLine, displayWidth, PROGRESS_REFRESH_INTERVAL_MS, progressFrame } from 'brc-shared';
+import { clearProgressLine, displayWidth, formatProgressSummary, PROGRESS_REFRESH_INTERVAL_MS, progressFrame } from 'brc-shared';
 import type { TraefikProgressEvent } from '../traefik/manager.js';
 
 const MAX_PENDING_STAGE_LINES = 64;
@@ -30,6 +30,12 @@ export class TraefikProgress {
   private readonly pendingLines: string[] = [];
   private inFlight = 0;
   private settled?: () => void;
+  private successCount = 0;
+  private failureCount = 0;
+  private skippedCount = 0;
+  private cancelledCount = 0;
+  private stageTerminal = true;
+  private finished = false;
   private readonly color: boolean;
   private readonly enabled: boolean;
 
@@ -49,10 +55,12 @@ export class TraefikProgress {
   }
 
   report(event: TraefikProgressEvent): void {
-    if (this.interrupted || !this.enabled) return;
+    if (this.interrupted || this.finished || !this.enabled) return;
     const sameStage = this.current?.operation === event.operation && this.current.stage === event.stage;
     if (event.status === 'started') {
       if (!sameStage) {
+        if (this.current && !this.stageTerminal) this.skippedCount += 1;
+        this.stageTerminal = false;
         this.stop();
         this.current = event;
         this.percent = undefined;
@@ -82,6 +90,9 @@ export class TraefikProgress {
         this.total = event.totalBytes;
         this.render();
       }
+      if (event.status === 'completed') this.successCount += 1;
+      if (event.status === 'failed') this.failureCount += 1;
+      this.stageTerminal = true;
       this.stop();
     }
   }
@@ -100,6 +111,10 @@ export class TraefikProgress {
   }
 
   async stopAndWait(): Promise<void> {
+    if (this.current && !this.stageTerminal) {
+      this.cancelledCount += 1;
+      this.stageTerminal = true;
+    }
     this.interrupted = true;
     this.stop();
     if (this.failed || (!this.blocked && this.pending === undefined && this.pendingLines.length === 0 && this.inFlight === 0)) return;
@@ -116,6 +131,21 @@ export class TraefikProgress {
       };
       this.settled();
     });
+  }
+
+  finish(): void {
+    if (this.finished || !this.enabled) return;
+    this.finished = true;
+    this.interrupted = true;
+    const total = this.successCount + this.failureCount + this.skippedCount + this.cancelledCount;
+    this.stop();
+    if (this.failed || total === 0) return;
+    this.write(formatProgressSummary({
+      success: this.successCount,
+      failure: this.failureCount,
+      skipped: this.skippedCount,
+      cancelled: this.cancelledCount,
+    }) + '\n');
   }
 
   private render(): void {

@@ -25,6 +25,69 @@ export const GLOBAL_FLAGS: readonly GlobalFlagDefinition[] = [
   { long: '--yes', short: '-y', description: 'Confirm an unrecoverable operation.' },
 ];
 
+export interface CommandFlagMeta {
+  readonly name: string;
+  readonly short?: string;
+  readonly summary: string;
+  readonly default: string;
+}
+
+export const COMMAND_FLAG_META: Readonly<Record<string, readonly CommandFlagMeta[]>> = {
+  version: [
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+  ],
+  setup: [
+    { name: '--no-input', summary: 'Never prompt for input.', default: 'off' },
+    { name: '--offline', summary: 'Prevent network release lookups.', default: 'off' },
+  ],
+  start: [
+    { name: '--timing', summary: 'Show stage timings.', default: 'off' },
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+  ],
+  stop: [
+    { name: '--timeout <duration>', summary: 'Bound the wait for managed services.', default: 'none' },
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+  ],
+  restart: [
+    { name: '--timeout <duration>', summary: 'Bound the wait for managed services.', default: 'none' },
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+  ],
+  status: [
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+  ],
+  logs: [
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+  ],
+  config: [
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+    { name: '--preview', short: '-n', summary: 'Show changes without applying them.', default: 'off' },
+  ],
+  update: [
+    { name: '--preview', short: '-n', summary: 'Show changes without applying them.', default: 'off' },
+    { name: '--offline', summary: 'Prevent network release lookups.', default: 'off' },
+  ],
+  clean: [
+    { name: '--preview', short: '-n', summary: 'Show changes without applying them.', default: 'off' },
+    { name: '--json', summary: 'Output JSON data.', default: 'off' },
+    { name: '--timeout <duration>', summary: 'Bound the wait for cleanup.', default: 'none' },
+  ],
+  uninstall: [
+    { name: '--confirm <data-root>', summary: 'Confirm the BRC data root to remove.', default: 'required' },
+    { name: '--yes', short: '-y', summary: 'Confirm the unrecoverable operation.', default: 'off' },
+    { name: '--preview', short: '-n', summary: 'Show changes without applying them.', default: 'off' },
+  ],
+  diagnose: [
+    { name: '--output <format>', short: '-o', summary: 'Select the output format.', default: 'table' },
+    { name: '--level <level>', summary: 'Filter logs by level.', default: 'all' },
+    { name: '--component <component>', summary: 'Filter logs by component.', default: 'all' },
+    { name: '--limit <count>', summary: 'Limit the number of log rows.', default: 'all' },
+    { name: '--since <duration>', summary: 'Show logs newer than this duration.', default: 'none' },
+    { name: '--until <duration>', summary: 'Show logs older than this duration.', default: 'none' },
+    { name: '--source <source>', summary: 'Filter logs by source.', default: 'all' },
+    { name: '--run-id <id>', summary: 'Filter logs by run identifier.', default: 'none' },
+  ],
+};
+
 export interface GlobalOptions {
   args: string[];
   separatorIndex?: number;

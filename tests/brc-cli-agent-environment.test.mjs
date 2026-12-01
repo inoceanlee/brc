@@ -108,9 +108,9 @@ test('brc start boots relay, traefik, and agent into managed status cleanly', { 
   assert.equal(started.status, 0, started.stderr);
   const status = run(cliEntry, ['status']);
   assert.equal(status.status, 0, status.stderr);
-  assert.match(status.stdout, /relay: running/);
-  assert.match(status.stdout, /traefik: running/);
-  assert.match(status.stdout, /agent: (?:running|pairing)/);
+  assert.match(status.stdout, /^✓ running\s+relay/m);
+  assert.match(status.stdout, /^✓ running\s+traefik/m);
+  assert.match(status.stdout, /^[!✓] (?:running|pairing)\s+agent/m);
   const stopped = run(cliEntry, ['stop']);
   assert.equal(stopped.status, 0, stopped.stderr);
 });

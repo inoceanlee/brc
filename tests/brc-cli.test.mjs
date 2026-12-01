@@ -53,7 +53,7 @@ test('no arguments show status summary and command help', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /BRC unified CLI/);
-  assert.match(result.stdout, /status \[--json\]/);
+  assert.match(result.stdout, /status\s+Show managed service status\./);
 });
 
 test('duration parsing accepts millisecond, second, minute, and bare millisecond values', () => {
@@ -80,7 +80,7 @@ test('top-level help orders description, usage, examples, commands, flags, and g
   assert.equal(result.status, 0, result.stderr);
   const lines = result.stdout.split(/\r?\n/);
   assert.match(lines[0], /^BRC unified CLI/);
-  const indexOfLine = (prefix) => lines.findIndex((line) => line.startsWith(prefix));
+  const indexOfLine = (prefix) => lines.findIndex((line) => line.trimStart().startsWith(prefix));
   const usage = indexOfLine('Usage:');
   const examples = indexOfLine('Examples:');
   const commands = indexOfLine('Commands:');
@@ -99,7 +99,7 @@ test('top-level help lists commands without a repeated brc prefix and states the
   assert.equal(result.status, 0, result.stderr);
   const lines = result.stdout.split(/\r?\n/);
   const commandRows = lines
-    .slice(lines.indexOf('Commands:') + 1, lines.indexOf('Global flags:'))
+    .slice(lines.indexOf('Commands:') + 1, lines.indexOf('Flags:'))
     .filter((line) => line.trim());
   assert.ok(commandRows.length >= 14, result.stdout);
   for (const row of commandRows) assert.doesNotMatch(row, /^\s*brc\s/);
@@ -668,7 +668,7 @@ test('public URL persists through separate CLI invocations', async (t) => {
   assert.match(saved.stdout, /restartRequired: true/);
   const loaded = runCliProcess(['config', 'get', 'services.publicUrl'], root);
   assert.equal(loaded.status, 0, loaded.stderr);
-  assert.match(loaded.stdout, /key: services\.publicUrl/);
+  assert.match(loaded.stdout, /key:\s+services\.publicUrl/);
   assert.match(loaded.stdout, /value: https:\/\/brc\.example\.com/);
   assert.match(loaded.stdout, /source: file/);
 });

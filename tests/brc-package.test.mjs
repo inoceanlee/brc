@@ -144,7 +144,7 @@ async function updateAndStopBrc(dataRoot, root, bin, env, updatedPackage) {
     assert.equal(readAdminUserId(relayDatabase), userIdBefore, 'Updating the global CLI package must preserve the Relay user ID.');
   }
   const status = run(bin, ['status'], { cwd: root, env });
-  assert.match(status, /relay:/);
+  assert.match(status, /\brelay\b/);
   run(bin, ['stop'], { cwd: root, env });
 }
 const pnpmCommand = resolvePnpmCommand();
@@ -314,9 +314,9 @@ console.log(JSON.stringify(services.map(({ name, entrypoint, cwd, env }) => ({ n
     cwd: root,
     env: { ...isolatedEnv, BRC_DATA_ROOT: path.join(root, 'brc-data') },
   });
-  assert.match(status, /relay:/);
-  assert.match(status, /agent:/);
-  assert.match(status, /traefik:/);
+  assert.match(status, /\brelay\b/);
+  assert.match(status, /\bagent\b/);
+  assert.match(status, /\btraefik\b/);
   const storeMarker = path.join(isolatedStore, 'brc-preserve-marker');
   await writeFile(storeMarker, 'shared pnpm data');
   if (process.platform === 'win32') {

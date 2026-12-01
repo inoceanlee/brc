@@ -1,6 +1,6 @@
-import { suggestNearest } from 'brc-shared';
+import { formatHelp, suggestNearest, type HelpData } from 'brc-shared';
 import { isBrcSettingKey, parseSettingArgument } from '../config/settings.js';
-import { GLOBAL_FLAGS, normalizeGlobalOptions } from './options.js';
+import { COMMAND_FLAG_META, GLOBAL_FLAGS, normalizeGlobalOptions } from './options.js';
 import { readProductVersion } from '../config/product.js';
 
 export type CliCommandName =
@@ -225,40 +225,48 @@ function specFor(name: CliCommandName): CommandSpec {
   return spec;
 }
 
-export function helpText(command?: CliCommandName, brief = false): string {
+export function helpData(command?: CliCommandName, brief = false): HelpData {
   if (command) {
     const spec = specFor(command);
-    const lines = [spec.usage, '', spec.summary];
-    if (!brief && spec.examples.length) {
-      lines.push('', 'Examples:');
-      for (const example of spec.examples) lines.push(`  ${example}`);
-    }
-    if (!brief) lines.push('', `Docs: ${docsUrl()}`);
-    return lines.join('\n');
+    const flags = (COMMAND_FLAG_META[command] ?? []).map((flag) => ({
+      label: flag.short ? `${flag.short}, ${flag.name}` : flag.name,
+      description: `${flag.summary} (default: ${flag.default}).`,
+    }));
+    return {
+      summary: spec.summary,
+      usage: spec.usage,
+      examples: spec.examples,
+      ...(flags.length ? { flags } : {}),
+      guide: `Docs: ${docsUrl()}`,
+    };
   }
-  const lines = [
-    'BRC unified CLI for Relay, Traefik, and Agent.',
-    '',
-    'Usage: brc <command> [options]',
+  const commands = COMMAND_SPECS.map((spec) => ({
+    label: spec.name,
+    description: spec.summary,
+  }));
+  const flags = [
+    { label: 'Global flags:', description: 'Options available on every command.' },
+    ...GLOBAL_FLAGS.map((flag) => ({
+      label: flag.short ? `${flag.short}, ${flag.long}` : flag.long,
+      description: flag.description,
+    })),
   ];
-  if (!brief) {
-    lines.push('', 'Examples:');
-    for (const example of TOP_LEVEL_EXAMPLES) lines.push(`  ${example}`);
-  }
-  lines.push('', 'Commands:');
-  for (const spec of COMMAND_SPECS) {
-    lines.push(`  ${spec.usage.replace(/^brc /, '').padEnd(46)} ${spec.summary}`);
-  }
-  lines.push('', 'Global flags:');
-  for (const flag of GLOBAL_FLAGS) {
-    const label = flag.short ? `${flag.short}, ${flag.long}` : flag.long;
-    lines.push(`  ${label.padEnd(46)} ${flag.description}`);
-  }
-  lines.push('', 'Run brc help <command> for command-specific help and examples.');
-  if (!brief) {
-    lines.push('', `Docs: ${docsUrl()}`, '', ...UNINSTALL_NOTE);
-  }
-  return lines.join('\n');
+  const guide = [
+    'Run brc help <command> for command-specific help and examples.',
+    ...(brief ? [] : [`Docs: ${docsUrl()}`, '', ...UNINSTALL_NOTE]),
+  ].join('\n');
+  return {
+    summary: 'BRC unified CLI for Relay, Traefik, and Agent.',
+    usage: 'brc <command> [options]',
+    examples: TOP_LEVEL_EXAMPLES,
+    commands,
+    flags,
+    guide,
+  };
+}
+
+export function helpText(command?: CliCommandName, brief = false): string {
+  return formatHelp(helpData(command, brief), brief);
 }
 
 function stripGlobalFlags(argv: string[], separatorIndex?: number): { args: string[]; quiet: boolean; verbose: boolean; noInput: boolean } {

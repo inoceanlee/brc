@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { createDiagnosticsRuntime, createManagedLog, DiagnosticSession, FunctionTiming, installFunctionProbe, clearEarlyProbe, NodeResourceSampler, TraceRecorder, FileSettingsLock, SqliteDiagnosticsStore, cliSuccess, cliFailure, renderCliResult, diagnosticsRetentionConfig, resolveDiagnosticsDbPath, resolvePublicUrl, snapshotStaleAfterMs, type CliExitCode, type CliResult, type DiagnosticSnapshot, type TraceSummary } from 'brc-shared';
+import { createDiagnosticsRuntime, createManagedLog, DiagnosticSession, FunctionTiming, installFunctionProbe, clearEarlyProbe, NodeResourceSampler, TraceRecorder, FileSettingsLock, SqliteDiagnosticsStore, cliSuccess, cliFailure, renderCliResult, diagnosticsRetentionConfig, resolveDiagnosticsDbPath, resolvePublicUrl, snapshotStaleAfterMs, type CliExitCode, type CliResult, type DiagnosticSnapshot, type StatusRow, type TraceSummary } from 'brc-shared';
 import { lstat, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { readProductVersion } from './config/product.js';
-import { readDiagnosticLogs, readFunctionDiagnostics, readLatestLifecycle, readLatestStartup, readResourceDiagnostics } from './commands/diagnostics.js';
-import { COMMAND_SPECS, helpText, parseCommand, UsageError, type CliCommandName, type ParsedCommand } from './commands/parser.js';
+import { diagnosticLogResult, functionDiagnosticResult, readDiagnosticLogs, readFunctionDiagnostics, readLatestLifecycle, readLatestStartup, readResourceDiagnostics, resourceDiagnosticResult, startupDiagnosticResult } from './commands/diagnostics.js';
+import { COMMAND_SPECS, helpData, parseCommand, UsageError, type CliCommandName, type ParsedCommand } from './commands/parser.js';
 import { detectOutputFormat } from './commands/options.js';
 import { installCancellationHandlers, SIGNAL_EXIT_CODES } from './commands/signals.js';
 import { completionScript } from './commands/completion.js';
@@ -35,6 +35,7 @@ import { readManagedLog } from './adapters/storage/logs.js';
 import { TraefikManager } from './adapters/traefik/manager.js';
 import { runManagedTraefikService } from './adapters/traefik/runtime.js';
 import { RelayDatabase } from './adapters/storage/relay-database.js';
+import type { ServiceStatus } from './core/lifecycle/ports.js';
 import { TraefikProgress } from './adapters/terminal/progress.js';
 
 async function createProcessDiagnostics(
@@ -85,6 +86,38 @@ async function createProcessDiagnostics(
 
 export type CliLogComponent = 'relay' | 'agent' | 'traefik' | 'cli';
 type CommandResult = number | void | CliResult;
+
+function statusRows(statuses: readonly ServiceStatus[]): StatusRow[] {
+  return statuses.map(({ name, state, detail }) => ({ name, state, detail }));
+}
+
+export function serviceStatusResult(statuses: readonly ServiceStatus[]): CliResult<StatusRow[]> {
+  const degraded = statuses.filter((status) => status.state === 'degraded');
+  if (degraded.length) {
+    const reasons = degraded.map((status) => `${status.name}: ${status.detail}`).join('; ');
+    return cliFailure({
+      code: 'SERVICE_DEGRADED',
+      exitCode: 1,
+      message: `One or more services are degraded: ${reasons}`,
+      run: 'brc status',
+      retryable: true,
+    }, undefined, { kind: 'error' });
+  }
+  return cliSuccess(statusRows(statuses), undefined, { kind: 'status-list' });
+}
+
+export interface LogGroup {
+  group: string;
+  lines: string[];
+}
+
+export function logsResult(groups: readonly LogGroup[]): CliResult<LogGroup[]> {
+  return cliSuccess([...groups], undefined, { kind: 'group-tree' });
+}
+
+export function completionResult(shell?: string): CliResult<string> {
+  return cliSuccess(completionScript(shell as 'powershell' | 'bash' | 'zsh' | 'fish'), undefined, { kind: 'group-tree' });
+}
 
 const READ_ONLY_CONFIG_ACTIONS = new Set(['show', 'get', 'path']);
 
@@ -153,6 +186,7 @@ function renderOutput(result: CliResult, parsed: ParsedCommand, deps: CliDepende
   return renderCliResult(result, {
     format: parsed.output,
     quiet: parsed.quiet,
+    debug: parsed.debug,
     verbose: parsed.verbose,
     width: process.stdout.columns || 80,
     stringifyYaml: (value) => yaml.safeDump(value),
@@ -197,7 +231,7 @@ function renderFailure(error: unknown, parsed: ParsedCommand | undefined, format
     retryable: exitCode === 1,
     ...(details ? { details } : {}),
   });
-  return renderCliResult(failure, { format, verbose: parsed?.verbose, quiet: parsed?.quiet, width: process.stdout.columns || 80 }, {
+  return renderCliResult(failure, { format, verbose: parsed?.verbose, debug: parsed?.debug, quiet: parsed?.quiet, width: process.stdout.columns || 80 }, {
     stdout: deps.write,
     stderr: (value) => deps.writeError(value.trimEnd()),
   });
@@ -216,33 +250,41 @@ async function dispatch(
     throw new UsageError('Traefik update requires release metadata; --offline prevents remote queries.');
   }
   switch (parsed.name) {
-    case 'help':
-      return renderOutput(cliSuccess(parsed.output === 'json'
-        ? { commands: COMMAND_SPECS, version: readProductVersion() }
-        : helpText(parsed.args[0] as CliCommandName | undefined, parsed.helpBrief)), parsed, deps);
+    case 'help': {
+      if (parsed.output === 'json') {
+        return renderOutput(cliSuccess({ commands: COMMAND_SPECS, version: readProductVersion() }), parsed, deps);
+      }
+      const command = parsed.args[0] as CliCommandName | undefined;
+      return renderOutput(cliSuccess(helpData(command, parsed.helpBrief), undefined, {
+        kind: 'help',
+        brief: parsed.helpBrief,
+      }), parsed, deps);
+    }
     case 'version':
       return renderOutput(cliSuccess(parsed.output === 'json'
         ? { version: readProductVersion() } : readProductVersion()), parsed, deps);
     case 'completion':
-      return renderOutput(cliSuccess(completionScript(parsed.args[0] as 'powershell' | 'bash' | 'zsh' | 'fish')), parsed, deps);
+      return renderOutput(completionResult(parsed.args[0] as 'powershell' | 'bash' | 'zsh' | 'fish'), parsed, deps);
     case 'diagnose': {
       if (parsed.diagnose === 'logs') {
         const rows = await readDiagnosticLogs(deps.paths, parsed.diagnoseFilter ?? {});
+        if (parsed.output === 'table') {
+          const showStack = parsed.verbose === true || parsed.debug === true;
+          return renderOutput(diagnosticLogResult(rows, showStack), parsed, deps);
+        }
         return renderOutput(cliSuccess(rows), parsed, deps);
       }
       if (parsed.diagnose === 'functions' || parsed.diagnose === 'resources') {
         const store = await snapshotStore(deps.paths);
         try {
-          const rows = parsed.diagnose === 'functions'
-            ? await readFunctionDiagnostics(store.snapshots)
-            : await readResourceDiagnostics(store.snapshots);
-          if (rows.length === 0 && parsed.output !== 'table') {
-            return renderOutput(cliSuccess([]), parsed, deps);
+          if (parsed.diagnose === 'functions') {
+            const rows = await readFunctionDiagnostics(store.snapshots);
+            if (rows.length === 0 && parsed.output !== 'table') return renderOutput(cliSuccess([]), parsed, deps);
+            return renderOutput(functionDiagnosticResult(rows), parsed, deps);
           }
-          const message = parsed.diagnose === 'functions'
-            ? 'No function statistics are available. Start a managed service with diagnostics enabled.'
-            : 'No resource samples are available. Start a managed service with diagnostics enabled.';
-          return renderOutput(cliSuccess(rows.length ? rows : [{ message }]), parsed, deps);
+          const rows = await readResourceDiagnostics(store.snapshots);
+          if (rows.length === 0 && parsed.output !== 'table') return renderOutput(cliSuccess([]), parsed, deps);
+          return renderOutput(resourceDiagnosticResult(rows), parsed, deps);
         } finally {
           store.close();
         }
@@ -254,12 +296,7 @@ async function dispatch(
         const result = parsed.diagnose === 'lifecycle'
           ? await readLatestLifecycle(deps.paths, query)
           : await readLatestStartup(deps.paths, query);
-        return renderOutput(cliSuccess(result.summary ? result : {
-          ...result,
-          message: parsed.diagnose === 'lifecycle'
-            ? 'No lifecycle diagnosis has been recorded.'
-            : 'No startup diagnosis has been recorded.',
-        }), parsed, deps);
+        return renderOutput(startupDiagnosticResult(result, parsed.diagnose === 'lifecycle' ? 'lifecycle' : 'startup'), parsed, deps);
       } finally {
         query.close();
       }
@@ -293,12 +330,29 @@ async function dispatch(
       }
       return completeCommand(await deps.commands.status(), parsed, deps);
     case 'logs':
-      if (parsed.output !== 'table') {
-        const component = parsed.logComponent ?? 'cli';
-        const contents = await readManagedLog(deps.paths, component);
-        return renderOutput(cliSuccess({ component, lines: contents ? contents.trimEnd().split(/\r?\n/) : [] }), parsed, deps);
+      if (parsed.output === 'table') {
+        const component = parsed.logComponent;
+        const components: readonly CliLogComponent[] = component ? [component] : ['relay', 'agent', 'traefik'];
+        const groups: LogGroup[] = [];
+        let failed = false;
+        for (const name of components) {
+          try {
+            const contents = await readManagedLog(deps.paths, name);
+            if (contents) groups.push({ group: `${name} log`, lines: contents.trimEnd().split(/\r?\n/) });
+          } catch (error) {
+            failed = true;
+            deps.writeError(`${name} log could not be read: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (groups.length === 0) {
+          if (!failed) deps.writeError(component ? `${component} log not found.` : 'No service logs were found.');
+          return failed ? 1 : 0;
+        }
+        return renderOutput(logsResult(groups), parsed, deps);
       }
-      return completeCommand(await deps.commands.logs(parsed.logComponent), parsed, deps);
+      const component = parsed.logComponent ?? 'cli';
+      const contents = await readManagedLog(deps.paths, component);
+      return renderOutput(cliSuccess({ component, lines: contents ? contents.trimEnd().split(/\r?\n/) : [] }), parsed, deps);
     case 'config':
       return completeCommand(await deps.commands.config(parsed.args, { json: parsed.json, preview: parsed.preview, signal: deps.signal }), parsed, deps);
     case 'update':
@@ -307,12 +361,16 @@ async function dispatch(
       if (parsed.preview) {
         skipAutomaticCleanup();
         const report = await deps.clean(deps.paths, true);
+        const preserved = report?.preserved ?? [];
+        const changes = preserved.map(({ path, reason }) => ({ action: '~', target: `${path}: ${reason}` }));
         return renderOutput(cliSuccess({
           command: 'clean', preview: true,
           scope: 'expired temporary files, logs, stale runtime records, old snapshots and old Traefik versions',
-          summary: { remove: report?.wouldRemove ?? 0 },
-          preserved: report?.preserved ?? [],
-        }), parsed, deps);
+          summary: { remove: report?.wouldRemove ?? 0, '~': changes.length },
+          preserved,
+          changes,
+          ...(changes.length === 0 ? { empty: 'preview: no cleanup changes.' } : {}),
+        }, undefined, { kind: 'preview' }), parsed, deps);
       }
       skipAutomaticCleanup();
       const report = await clean();
@@ -327,17 +385,29 @@ async function dispatch(
     case 'uninstall': {
       if (parsed.preview) {
         skipAutomaticCleanup();
-        const changes = [
-          { action: 'stop', target: 'relay, traefik, agent services' },
-          { action: 'remove', target: deps.paths.data },
-          { action: 'remove', target: deps.paths.config },
-          { action: 'remove', target: 'saved credentials and relay identity database' },
-          { action: 'remove', target: 'global brc package' },
+        const removals = [
+          deps.paths.data,
+          deps.paths.config,
+          'saved credentials and relay identity database',
+          'global brc package',
         ];
+        const table = parsed.output === 'table';
+        const changes = table
+          ? [
+            { action: '+', target: 'uninstall report in the temporary directory' },
+            { action: '~', target: 'relay, traefik, agent services' },
+            ...removals.map((target) => ({ action: '-', target })),
+          ]
+          : [
+            { action: 'stop', target: 'relay, traefik, agent services' },
+            ...removals.map((target) => ({ action: 'remove', target })),
+          ];
         return renderOutput(cliSuccess({
           command: 'uninstall', preview: true, changes,
-          summary: { remove: 4, stop: 1 },
-        }), parsed, deps);
+          summary: table
+            ? { '+': 1, '~': 1, '-': removals.length, stop: 1, remove: removals.length }
+            : { remove: removals.length, stop: 1 },
+        }, undefined, { kind: 'preview' }), parsed, deps);
       }
       skipAutomaticCleanup();
       return completeCommand(await deps.commands.uninstall({
@@ -389,7 +459,11 @@ export async function runCli(args: string[], deps: CliDependencies): Promise<num
       && (report.removed || report.failures.length || report.preserved.length)) {
       deps.writeError(`BRC cleanup: removed ${report.removed} items, freed ${report.bytesRemoved} bytes.`);
       for (const failure of report.failures) deps.writeError(`BRC cleanup failed: ${failure.path}: ${failure.reason}`);
-      for (const preserved of report.preserved) deps.writeError(`BRC cleanup preserved ${preserved.path}: ${preserved.reason}`);
+      if (parsed?.verbose) {
+        for (const preserved of report.preserved) deps.writeError(`BRC cleanup preserved ${preserved.path}: ${preserved.reason}`);
+      } else if (report.preserved.length) {
+        deps.writeError(`BRC cleanup preserved ${report.preserved.length} items (run brc clean --verbose for details)`);
+      }
     }
     if ((report.failures.length || report.preserved.length) && parsed?.name !== 'clean'
       && (parsed?.output ?? (requestedJson ? 'json' : 'table')) === 'json') {
@@ -724,8 +798,8 @@ async function main(): Promise<void> {
           lockSpan?.end('failed');
           throw error;
         }
-        const agent = (await time('post-start-status', () => serviceManager.status()))
-          .find((item) => item.name === 'agent');
+        const postStatuses = await time('post-start-status', () => serviceManager.status());
+        const agent = postStatuses.find((item) => item.name === 'agent');
         let pairing: { url: string; code: string } | undefined;
         let pairingFailure: string | undefined;
         if (agent?.state === 'pairing') {
@@ -747,13 +821,16 @@ async function main(): Promise<void> {
             : 'BRC services started.';
         if (parsed?.output === 'table') {
           deps.write(message);
-          return 0;
+          return cliSuccess(statusRows(postStatuses), undefined, { kind: 'status-list' });
         }
         return cliSuccess({ command: 'start', status: 'success', message, ...(pairing ? { pairing } : {}) });
       },
       stop: async (signal) => {
         await time('services-stop', () => serviceManager.stop(signal));
-        if (parsed?.output === 'table') deps.write('BRC services stopped.');
+        if (parsed?.output === 'table') {
+          deps.write('BRC services stopped.');
+          return cliSuccess(statusRows(await serviceManager.status()), undefined, { kind: 'status-list' });
+        }
         return 0;
       },
       restart: async (signal) => {
@@ -771,17 +848,13 @@ async function main(): Promise<void> {
             throw error;
           }
         }, signal));
-        if (parsed?.output === 'table') deps.write('BRC services restarted.');
+        if (parsed?.output === 'table') {
+          deps.write('BRC services restarted.');
+          return cliSuccess(statusRows(await serviceManager.status()), undefined, { kind: 'status-list' });
+        }
         return 0;
       },
-      status: async () => {
-        const statuses = await serviceManager.status();
-        for (const status of statuses) {
-          const pid = status.pid === null ? '' : ` PID ${status.pid}`;
-          deps.write(`${status.name}: ${status.state}${pid} — ${status.detail}`);
-        }
-        return statuses.some((status) => status.state === 'degraded') ? 1 : 0;
-      },
+      status: async () => serviceStatusResult(await serviceManager.status()),
       logs: maintenanceCommands.logs,
       config: async (configArgs, options) => runConfigCommand(configArgs, {
         manager: settingsManager,
@@ -793,7 +866,13 @@ async function main(): Promise<void> {
         if (parsed?.offline) throw new UsageError('--offline prevents Traefik release lookup and download.');
         if (parsed?.preview) {
           const preview = await traefikManager.previewUpdate(signal);
-          return cliSuccess({ command: 'update', component: 'traefik', preview: true, ...preview });
+          const changes = preview.changed
+            ? [{ action: '~', target: `traefik: ${preview.current} -> ${preview.target}` }]
+            : [];
+          return cliSuccess({
+            command: 'update', component: 'traefik', preview: true, ...preview, changes,
+            ...(changes.length === 0 ? { empty: `preview: Traefik ${preview.current} is current.` } : {}),
+          }, undefined, { kind: 'preview' });
         }
         const previous = await traefikManager.currentVersion();
         await traefikManager.update(signal);
@@ -831,7 +910,7 @@ async function main(): Promise<void> {
     commandPromise = runCli(process.argv.slice(2), deps);
     process.exitCode = await commandPromise;
   } finally {
-    progress.stop();
+    progress.finish();
     removeCancellation();
     await diagnostics.stop();
   }
