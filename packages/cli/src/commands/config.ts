@@ -42,7 +42,7 @@ export async function runConfigCommand(
   switch (command) {
     case 'show': {
       if (args.length !== 1) throw usageError();
-      return cliSuccess(dependencies.manager.entries(), undefined, { kind: 'detail-panel' });
+      return cliSuccess(dependencies.manager.entries(), undefined, { kind: 'data-table' });
     }
     case 'get': {
       if (args.length !== 2 || !keyArgument || !isBrcSettingKey(keyArgument)) throw usageError();

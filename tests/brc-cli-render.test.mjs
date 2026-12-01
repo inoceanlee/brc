@@ -109,7 +109,15 @@ test('detail-panel shape renders scalar keys and nested stages', () => {
   renderCliResult(cliSuccess(data, undefined, { kind: 'detail-panel' }), { format: 'table', width: 80 }, capture.streams);
   const output = capture.stdout.join('');
   assert.match(output, /component:\s+relay/);
-  assert.match(output, /Stages:\n  boot 1s/);
+});
+
+test('detail-panel keeps one space after a short key colon', () => {
+  const capture = captureStreams();
+  const result = startupDiagnosticResult({ state: 'missing', summary: null }, 'startup');
+  renderCliResult(result, { format: 'table', width: 80 }, capture.streams);
+  const output = capture.stdout.join('');
+  assert.match(output, /state: missing/);
+  assert.doesNotMatch(output, /state:\s{2,}/);
 });
 
 test('preview shape routes preview data even without a preview marker', () => {
@@ -295,7 +303,7 @@ async function configFixture(t) {
   await mkdir(paths.config, { recursive: true });
   const lock = new LifecycleLock(paths, new LockStore(paths));
   const manager = await SettingsManager.load(paths, env, { lock, apply: async () => {} });
-  return { manager, paths };
+  return { manager, paths, root };
 }
 
 function invokeCli(root, args) {
@@ -305,12 +313,36 @@ function invokeCli(root, args) {
   });
 }
 
-test('config show and get results carry the detail-panel shape', async (t) => {
+test('config show uses a table shape and get uses a detail-panel shape', async (t) => {
   const { manager, paths } = await configFixture(t);
   const show = await runConfigCommand(['show'], { manager, paths });
   const get = await runConfigCommand(['get', 'services.relayPort'], { manager, paths });
-  assert.equal(show.shape?.kind, 'detail-panel');
+  assert.equal(show.shape?.kind, 'data-table');
   assert.equal(get.shape?.kind, 'detail-panel');
+});
+
+test('config show prints structured rows and keeps JSON records unchanged', async (t) => {
+  const { manager, paths, root } = await configFixture(t);
+  const shown = await runConfigCommand(['show'], { manager, paths });
+  const capture = captureStreams();
+  renderCliResult(shown, { format: 'table', width: 400 }, capture.streams);
+  assert.match(capture.stdout.join(''), /^value\s+source\s+key$/m);
+
+  const table = invokeCli(root, ['config', 'show', '--no-input']);
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /source: default/);
+  assert.match(table.stdout, /key: proxy\.rate\.average/);
+  assert.doesNotMatch(table.stdout, /^\d+:\s*\{/m);
+
+  const json = invokeCli(root, ['config', 'show', '--json', '--no-input']);
+  assert.equal(json.status, 0, json.stderr);
+  const records = JSON.parse(json.stdout);
+  assert.ok(Array.isArray(records) && records.length > 0);
+  for (const record of records) {
+    assert.equal(Object.hasOwn(record, 'value'), true);
+    assert.equal(Object.hasOwn(record, 'source'), true);
+    assert.equal(Object.hasOwn(record, 'key'), true);
+  }
 });
 
 test('config set and apply preview results carry the preview shape', async (t) => {

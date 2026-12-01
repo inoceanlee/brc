@@ -16,11 +16,11 @@ export function formatDetailPanel(data: Record<string, unknown>, width = 80): st
   const entries = Object.entries(data);
   const scalars = entries.filter(([, value]) => !Array.isArray(value));
   const lists = entries.filter(([, value]) => Array.isArray(value));
-  const keyWidth = Math.max(0, ...scalars.map(([key]) => displayWidth(key)));
+  const keyWidth = Math.max(0, ...scalars.map(([key]) => displayWidth(`${key}:`)));
   const lines: string[] = [];
   for (const [key, value] of scalars) {
     const label = `${key}:`;
-    const padded = label + ' '.repeat(Math.max(1, keyWidth + 1 - displayWidth(label)));
+    const padded = `${' '.repeat(keyWidth - displayWidth(label))}${label} `;
     const text = displayValue(value);
     if (displayWidth(padded) + displayWidth(text) > width) {
       lines.push(padded.trimEnd(), `  ${text}`);

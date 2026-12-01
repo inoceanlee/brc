@@ -241,7 +241,7 @@ export function helpData(command?: CliCommandName, brief = false): HelpData {
     };
   }
   const commands = COMMAND_SPECS.map((spec) => ({
-    label: spec.usage.replace(/^brc /, ''),
+    label: spec.name,
     description: spec.summary,
   }));
   const flags = [

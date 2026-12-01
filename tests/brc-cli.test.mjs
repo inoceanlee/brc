@@ -53,7 +53,7 @@ test('no arguments show status summary and command help', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /BRC unified CLI/);
-  assert.match(result.stdout, /status \[--json\]/);
+  assert.match(result.stdout, /status\s+Show managed service status\./);
 });
 
 test('duration parsing accepts millisecond, second, minute, and bare millisecond values', () => {

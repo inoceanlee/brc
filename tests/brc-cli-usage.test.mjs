@@ -29,6 +29,21 @@ test('top-level help puts the summary before usage and keeps every section', () 
   }
 });
 
+test('top-level help command rows stay compact and subcommand help keeps full usage', () => {
+  const result = runCli(['--help']);
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.split(/\r?\n/);
+  const commands = lines.indexOf('Commands:');
+  const flags = lines.indexOf('Flags:');
+  const rows = lines.slice(commands + 1, flags).filter((line) => line.trim());
+  assert.ok(rows.length >= 14, result.stdout);
+  for (const row of rows) assert.doesNotMatch(row, / {10,}/, row);
+
+  const subcommand = runCli(['help', 'diagnose']);
+  assert.equal(subcommand.status, 0, subcommand.stderr);
+  assert.match(subcommand.stdout, /--output <format>/);
+});
+
 test('command help lists flags with a default value', () => {
   const result = runCli(['help', 'start']);
   assert.equal(result.status, 0, result.stderr);
