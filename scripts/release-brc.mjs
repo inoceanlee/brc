@@ -70,6 +70,7 @@ async function command(tool, args, options = {}) {
   const executable = executables[tool] ?? { file: tool, prefix: [] };
   return runner.run(executable.file, [...executable.prefix, ...args], {
     cwd: root,
+    failureLog: path.join(RELEASE_CONFIG.artifactDirectory, 'release-failure.log'),
     ...options,
     onOutput(stream, text) {
       options.onOutput?.(stream, text);

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { ReleaseProgress } from '../scripts/release-progress.mjs';
 import { ReleaseRunner } from '../scripts/release-runner.mjs';
 import { assertRegistryIntegrity, registryRepublishAt } from '../scripts/npm-registry-policy.mjs';
@@ -65,6 +67,19 @@ test('runner preserves concise subprocess errors', async () => {
     runner.run(process.execPath, ['-e', "console.error('known failure');process.exit(3)"]),
     /known failure/,
   );
+});
+
+test('runner writes full subprocess output to a failure log', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'brc-release-failure-'));
+  const logPath = path.join(directory, 'nested', 'failure.log');
+  const runner = new ReleaseRunner();
+  await assert.rejects(
+    runner.run(process.execPath, ['-e', "console.log('marker-out');console.error('marker-err');process.exit(4)"], { failureLog: logPath }),
+    /Full output/,
+  );
+  const content = readFileSync(logPath, 'utf8');
+  assert.match(content, /marker-out/);
+  assert.match(content, /marker-err/);
 });
 
 

@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 
 export function interruptChild(child, platform = process.platform, kill = process.kill) {
   if (!child?.pid) return;
@@ -25,7 +27,7 @@ export class ReleaseRunner {
     };
   }
 
-  async run(file, args, { cwd, env = process.env, interactive = false, onOutput } = {}) {
+  async run(file, args, { cwd, env = process.env, interactive = false, onOutput, failureLog } = {}) {
     const shell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(file);
     const child = spawn(file, args, {
       cwd, env, shell, windowsHide: true,
@@ -49,12 +51,23 @@ export class ReleaseRunner {
       child.stdout.on('data', (data) => capture('stdout', data));
       child.stderr.on('data', (data) => capture('stderr', data));
     }
+    const fail = (code) => {
+      const message = 'Command failed (' + (code ?? 'terminated') + '): ' + file + ' ' + args[0] + '\n' + tail.slice(-2400);
+      if (!failureLog) return new Error(message);
+      try {
+        mkdirSync(path.dirname(failureLog), { recursive: true });
+        writeFileSync(failureLog, '=== stdout ===\n' + chunks.stdout + '\n=== stderr ===\n' + chunks.stderr + '\n');
+        return new Error(message + '\nFull output: ' + failureLog);
+      } catch {
+        return new Error(message);
+      }
+    };
     try {
       await new Promise((resolve, reject) => {
         child.once('error', reject);
         child.once('close', (code) => code === 0
           ? resolve()
-          : reject(new Error('Command failed (' + (code ?? 'terminated') + '): ' + file + ' ' + args[0] + '\n' + tail.slice(-2400))));
+          : reject(fail(code)));
       });
       return chunks;
     } finally {
