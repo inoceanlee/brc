@@ -321,6 +321,23 @@ test('JSON errors retain cleanup-preserved corrupt records in one error object',
   assert.equal(await readFile(record, 'utf8'), '{invalid');
 });
 
+test('successful JSON command keeps cleanup-preserved records out of stderr', () => {
+  const result = probeResult(runProbe(`
+const output = [], errors = [];
+const paths = { root: 'root', traefik: 'traefik', config: 'config', data: 'data', runtime: 'runtime', logs: 'logs', tmp: 'tmp' };
+const report = { removed: 0, bytesRemoved: 0, wouldRemove: 0, failures: [], preserved: [{ path: 'runtime/agent.json', reason: 'unrecognized' }] };
+const exitCode = await runCli(['start', '--json'], {
+  paths, commands: { start: async () => 0 },
+  clean: async () => report,
+  write: (value) => output.push(value), writeError: (value) => errors.push(value),
+});
+console.log(JSON.stringify({ exitCode, output, errors }));
+`));
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.output.join(''), '{"command":"start","status":"success"}');
+  assert.deepEqual(result.errors, []);
+});
+
 test('cleanup report failures have equal uninstall behavior across output formats', () => {
   const results = probeResult(runProbe(`
 const paths = { root: 'root', traefik: 'traefik', config: 'config', data: 'data', runtime: 'runtime', logs: 'logs', tmp: 'tmp' };

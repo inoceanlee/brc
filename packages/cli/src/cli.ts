@@ -467,7 +467,7 @@ export async function runCli(args: string[], deps: CliDependencies): Promise<num
     }
     if ((report.failures.length || report.preserved.length) && parsed?.name !== 'clean'
       && (parsed?.output ?? (requestedJson ? 'json' : 'table')) === 'json') {
-      cleanupReport = report;
+      if (exitCode !== 0) cleanupReport = report;
       if (report.failures.length) {
         cleanupFailure = report.failures.map((failure) => `${failure.path}: ${failure.reason}`).join('; ');
       }
