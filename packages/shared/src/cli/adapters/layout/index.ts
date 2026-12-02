@@ -6,3 +6,4 @@ export * from './progress-summary.js';
 export * from './help.js';
 export * from './status-list.js';
 export * from './detail-panel.js';
+export * from './value.js';

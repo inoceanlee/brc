@@ -1,9 +1,5 @@
 import { displayWidth } from '../../core/display-width.js';
-
-function displayValue(value: unknown): string {
-  if (value === undefined || value === null || value === '') return '-';
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
-}
+import { displayValue } from './value.js';
 
 function renderItem(item: unknown): string {
   if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
