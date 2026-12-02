@@ -60,13 +60,14 @@ function start(name, args, env, executable = process.execPath) {
   p.out = '';
   p.stdout.on('data', (d) => { p.out += d; if (process.env.E2E_VERBOSE) process.stdout.write(`[${name}] ${d}`); });
   p.stderr.on('data', (d) => { p.out += d; if (process.env.E2E_VERBOSE) process.stderr.write(`[${name}] ${d}`); });
+  p.once('error', (error) => { p.out += '[spawn error] ' + error.message + '\n'; });
   procs.push(p);
   return p;
 }
 
 async function waitFor(fn, timeoutMs, what, diagnose) {
   const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { try { const v = await fn(); if (v) return v; } catch { } await sleep(400); }
+  while (Date.now() - t0 < timeoutMs) { try { const v = await fn(); if (v) return v; } catch {} await sleep(400); }
   const detail = diagnose ? ' ' + diagnose() : '';
   throw new Error(`timeout waiting for ${what}.${detail}`);
 }
@@ -179,12 +180,12 @@ try {
   failed++;
   console.error('runner error:', e instanceof Error ? e.message : e);
   for (const p of procs) if (p.out) console.error(p.out.slice(-800));
-  try { console.error('relay log:', readFileSync(path.join(scratch, 'relay.log'), 'utf8').slice(-5000)); } catch { }
+  try { console.error('relay log:', readFileSync(path.join(scratch, 'relay.log'), 'utf8').slice(-5000)); } catch {}
 } finally {
   if (failed) for (const p of procs) if (p.out) console.error(`\n--- ${p.spawnargs?.[1]?.split(/[\\/]/).slice(-3).join('/')} output ---\n${p.out.slice(-3000)}`);
-  for (const p of procs) { try { p.kill('SIGTERM'); } catch { } }
+  for (const p of procs) { try { p.kill('SIGTERM'); } catch {} }
   await sleep(500);
-  for (const p of procs) { try { p.kill('SIGKILL'); } catch { } }
+  for (const p of procs) { try { p.kill('SIGKILL'); } catch {} }
   rmSync(scratch, { recursive: true, force: true });
 }
 console.log(failed ? `\n${failed} failure(s)` : '\nall e2e suites passed');

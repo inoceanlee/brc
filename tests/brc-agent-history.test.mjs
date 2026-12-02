@@ -43,7 +43,7 @@ class MemoryStore {
     this.entries = [];
   }
 
-  close() {}
+  close() { }
 }
 
 function openStore(databasePath) {
@@ -198,7 +198,9 @@ test('injected dispatchers isolate history and report sanitized recording failur
   const secondStore = openStore(path.join(root, 'dispatcher-second.sqlite'));
   const firstHistory = new ToolHistory(firstStore, () => {});
   const secondHistory = new ToolHistory(secondStore, () => {});
-  t.after(() => {
+  t.after(async () => {
+    await first.stop();
+    await second.stop();
     firstStore.close();
     secondStore.close();
   });
@@ -249,6 +251,7 @@ test('injected dispatchers isolate history and report sanitized recording failur
 });
 
 test.after(async () => {
+  await dispatcher.stop();
   await toolHistory.cleanup();
   toolHistory.close();
   await rm(root, { recursive: true, force: true });
