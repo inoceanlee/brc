@@ -60,14 +60,17 @@ function start(name, args, env, executable = process.execPath) {
   p.out = '';
   p.stdout.on('data', (d) => { p.out += d; if (process.env.E2E_VERBOSE) process.stdout.write(`[${name}] ${d}`); });
   p.stderr.on('data', (d) => { p.out += d; if (process.env.E2E_VERBOSE) process.stderr.write(`[${name}] ${d}`); });
-  p.once('error', (error) => { p.out += '[spawn error] ' + error.message + '\n'; });
+  p.once('error', (error) => { p.spawnFailure = error; p.out += '[spawn error] ' + error.message + '\n'; });
   procs.push(p);
   return p;
 }
 
-async function waitFor(fn, timeoutMs, what, diagnose) {
+async function waitFor(fn, timeoutMs, what, diagnose, failureProcess) {
   const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { try { const v = await fn(); if (v) return v; } catch {} await sleep(400); }
+  while (Date.now() - t0 < timeoutMs) {
+    if (failureProcess?.spawnFailure) throw new Error(`spawn failed: ${failureProcess.spawnFailure.message}`);
+    try { const v = await fn(); if (v) return v; } catch {} await sleep(400);
+  }
   const detail = diagnose ? ' ' + diagnose() : '';
   throw new Error(`timeout waiting for ${what}.${detail}`);
 }
@@ -153,7 +156,7 @@ try {
   }
 
   const agent = start('agent', [agentCli, 'connect', '--relay', base, '--name', 'e2e-agent', '--no-browser'], { BRC_DATA_ROOT: path.join(scratch, 'agent-data'), BRC_PRODUCT_VERSION: productVersion });
-  const code = await waitFor(() => agent.out.match(/code: ([A-Z0-9]{4}-[A-Z0-9]{4})/)?.[1], 45_000, 'pairing code', () => JSON.stringify({ exit: agent.exitCode, signal: agent.signalCode, output: agent.out.slice(-2000) }));
+  const code = await waitFor(() => agent.out.match(/code: ([A-Z0-9]{4}-[A-Z0-9]{4})/)?.[1], 45_000, 'pairing code', () => JSON.stringify({ exit: agent.exitCode, signal: agent.signalCode, output: agent.out.slice(-2000) }), agent);
 
   let r = await fetch(`${base}/auth/login`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: 'admin', password: pass, returnTo: '/' }) });
   const cookie = (r.headers.get('set-cookie') ?? '').split(';')[0];

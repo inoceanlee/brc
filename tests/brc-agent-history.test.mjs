@@ -199,10 +199,13 @@ test('injected dispatchers isolate history and report sanitized recording failur
   const firstHistory = new ToolHistory(firstStore, () => {});
   const secondHistory = new ToolHistory(secondStore, () => {});
   t.after(async () => {
-    await first.stop();
-    await second.stop();
+    let failure;
+    for (const target of [first, second]) {
+      try { await target.stop(); } catch (error) { failure ??= error; }
+    }
     firstStore.close();
     secondStore.close();
+    if (failure) throw failure;
   });
   const failures = [];
   const filesystem = { configManager: services.configManager, capture: services.capture, fileHandlers: services.fileHandlers };
@@ -251,8 +254,10 @@ test('injected dispatchers isolate history and report sanitized recording failur
 });
 
 test.after(async () => {
-  await dispatcher.stop();
-  await toolHistory.cleanup();
+  let failure;
+  try { await dispatcher.stop(); } catch (error) { failure = error; }
+  try { await toolHistory.cleanup(); } catch (error) { failure ??= error; }
   toolHistory.close();
   await rm(root, { recursive: true, force: true });
+  if (failure) throw failure;
 });
