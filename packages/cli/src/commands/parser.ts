@@ -327,7 +327,13 @@ function parseConfigArgs(args: string[], separatorIndex?: number): { args: strin
     if (subcommand === 'set' && value === undefined) throw new UsageError(`Missing required <value> for brc config set ${key}.`);
     throw new UsageError(`Usage: ${specFor('config').usage}`);
   }
-  if (subcommand === 'set') parseSettingArgument(key as Parameters<typeof parseSettingArgument>[0], value as string);
+  if (subcommand === 'set') {
+    try {
+      parseSettingArgument(key as Parameters<typeof parseSettingArgument>[0], value as string);
+    } catch (error) {
+      throw new UsageError(error instanceof Error ? error.message : String(error));
+    }
+  }
   return { args: rest, json };
 }
 

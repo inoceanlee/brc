@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { cliSuccess, type CliResult } from 'brc-shared';
 import type { BrcPaths } from '../config/paths.js';
-import { isBrcSettingKey, parseSettingArgument } from '../config/settings.js';
+import { isBrcSettingKey, parseSettingArgument, type BrcSettingKey, type BrcSettingValues } from '../config/settings.js';
 import { SettingsManager } from '../config/manager.js';
 
 export interface ConfigCommandDependencies {
@@ -17,6 +17,14 @@ class ConfigUsageError extends Error {
 
 function usageError(): Error {
   return new ConfigUsageError('Usage: brc config <show|get|set|apply|path> [key] [value].');
+}
+
+function parseSettingValue<K extends BrcSettingKey>(key: K, value: string): BrcSettingValues[K] {
+  try {
+    return parseSettingArgument(key, value);
+  } catch (error) {
+    throw new ConfigUsageError(error instanceof Error ? error.message : String(error));
+  }
 }
 
 type ConfigPreviewChange = { key: string; from: unknown; to: unknown };
@@ -51,7 +59,7 @@ export async function runConfigCommand(
     }
     case 'set': {
       if (args.length !== 3 || !keyArgument || valueArgument === undefined || !isBrcSettingKey(keyArgument)) throw usageError();
-      const value = parseSettingArgument(keyArgument, valueArgument);
+      const value = parseSettingValue(keyArgument, valueArgument);
       if (dependencies.preview) {
         const current = dependencies.manager.get(keyArgument);
         return cliSuccess({ preview: true, changes: [toPreviewChange({ key: keyArgument, from: current.value, to: value })] }, undefined, { kind: 'preview' });
