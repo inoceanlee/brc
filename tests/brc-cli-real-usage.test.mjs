@@ -213,10 +213,11 @@ test('config get without a key returns a four-part usage error', async (t) => {
   assertFourPartError(result, 2, /Missing required <key> for brc config get/);
 });
 
-test('config set with a non-numeric value reports the rejected value', async (t) => {
+test('config set with a non-numeric value reports a usage error', async (t) => {
   const root = await isolatedRoot(t);
   const result = invoke(root, ['config', 'set', 'services.relayPort', 'abc']);
-  assertFourPartError(result, 1, /services\.relayPort must be a number/);
+  assertFourPartError(result, 2, /services\.relayPort must be a number/);
+  assert.match(result.stderr, /-->\s+USAGE_ERROR/);
 });
 
 test('config get with an unknown key returns a four-part usage error', async (t) => {
