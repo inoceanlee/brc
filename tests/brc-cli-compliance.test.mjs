@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -121,6 +121,33 @@ test('clean preview never mutates local data', async (t) => {
   const result = invokeWithRoot(['clean', '--preview'], root);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /preview/);
+});
+
+test('clean preview lists removable items without claiming there are no changes', async (t) => {
+  const root = await mkdtemp(path.join(tempRoot, 'brc-clean-preview-items-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const temporary = path.join(root, 'tmp');
+  await mkdir(temporary);
+  const expired = path.join(temporary, 'expired.tmp');
+  await writeFile(expired, 'old');
+  await utimes(expired, new Date(0), new Date(0));
+
+  const result = invokeWithRoot(['clean', '--preview'], root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^-:\n  - /m);
+  assert.doesNotMatch(result.stdout, /no cleanup changes/);
+  assert.equal((await stat(expired)).isFile(), true);
+});
+
+test('clean preview stays empty when the root has no removable items', async (t) => {
+  const root = await mkdtemp(path.join(tempRoot, 'brc-clean-preview-empty-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await Promise.all(['traefik', 'config', 'data', 'runtime', 'logs', 'diagnostics', 'tmp']
+    .map((name) => mkdir(path.join(root, name))));
+
+  const result = invokeWithRoot(['clean', '--preview'], root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^preview: no cleanup changes\.\n?$/);
 });
 
 test('offline Traefik update fails before querying remote metadata', async (t) => {
@@ -246,10 +273,18 @@ test('update traefik preview on an uninstalled root keeps the four-part error bl
 test('uninstall preview prints add, change and remove groups with counts', () => {
   const result = invoke(['uninstall', '--preview']);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /summary: [^\n]*\+ \d+[^\n]*~ \d+[^\n]*- \d+/);
-  assert.match(result.stdout, /^\+:$/m);
+  assert.match(result.stdout, /summary: [^\n]*~ \d+[^\n]*- \d+/);
   assert.match(result.stdout, /^~:$/m);
   assert.match(result.stdout, /^-:$/m);
+  if (process.platform === 'win32') {
+    assert.match(result.stdout, /summary: [^\n]*\+ \d+/);
+    assert.match(result.stdout, /^\+:$/m);
+    assert.match(result.stdout, /uninstall report in the temporary directory/);
+  } else {
+    assert.doesNotMatch(result.stdout, /\+ \d/);
+    assert.doesNotMatch(result.stdout, /^\+:$/m);
+    assert.doesNotMatch(result.stdout, /uninstall report/);
+  }
 });
 
 test('preview with no changes prints one empty message and exits zero', async (t) => {

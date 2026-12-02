@@ -1,4 +1,5 @@
 import { displayWidth } from '../../core/display-width.js';
+import { displayValue } from './value.js';
 
 export function isTableData(data: unknown): data is Record<string, unknown>[] {
   return Array.isArray(data) && data.length > 0
@@ -7,11 +8,6 @@ export function isTableData(data: unknown): data is Record<string, unknown>[] {
 
 function padToWidth(text: string, width: number): string {
   return text + ' '.repeat(Math.max(0, width - displayWidth(text)));
-}
-
-function displayValue(item: unknown): string {
-  if (item === undefined || item === null || item === '') return '-';
-  return typeof item === 'object' ? JSON.stringify(item) : String(item);
 }
 
 function formatCards(rows: Record<string, unknown>[], keys: string[]): string {

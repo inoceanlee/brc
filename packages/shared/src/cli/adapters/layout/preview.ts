@@ -1,7 +1,7 @@
+import { displayValue } from './value.js';
+
 function previewValue(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === undefined || value === null) return '-';
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return typeof value === 'string' ? value : displayValue(value);
 }
 
 function previewEntry(change: unknown): { action: string; text: string } {

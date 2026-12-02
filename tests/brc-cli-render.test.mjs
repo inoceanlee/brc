@@ -471,3 +471,45 @@ test('terminal progress end line uses the shared summary layout', () => {
   progress.finish();
   assert.equal(writes.at(-1), `${formatProgressSummary({ success: 1, failure: 1, skipped: 0, cancelled: 0 })}\n`);
 });
+
+async function uninstallPreview(platform) {
+  const writes = [];
+  const original = process.platform;
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  try {
+    const code = await runCli(['uninstall', '--preview'], {
+      paths: { root: 'root', traefik: 'traefik', config: 'config', data: 'data', runtime: 'runtime', logs: 'logs', tmp: 'tmp' },
+      commands: {},
+      clean: async () => ({ removed: 0, bytesRemoved: 0, wouldRemove: 0, failures: [], preserved: [] }),
+      write: (text) => writes.push(text),
+      writeError: () => {},
+    });
+    return { code, output: writes.join('\n') };
+  } finally {
+    Object.defineProperty(process, 'platform', { value: original, configurable: true });
+  }
+}
+
+test('uninstall preview lists the report file only on Windows', async () => {
+  const windows = await uninstallPreview('win32');
+  assert.equal(windows.code, 0);
+  assert.match(windows.output, /^\+:\n  - uninstall report in the temporary directory$/m);
+  assert.match(windows.output, /summary: [^\n]*\+ 1/);
+
+  const unix = await uninstallPreview('linux');
+  assert.equal(unix.code, 0);
+  assert.doesNotMatch(unix.output, /uninstall report/);
+  assert.doesNotMatch(unix.output, /^\+:$/m);
+  assert.doesNotMatch(unix.output, /\+ \d/);
+  assert.match(unix.output, /^~:$/m);
+  assert.match(unix.output, /^-:$/m);
+});
+
+test('layout modules share one value renderer', async () => {
+  const { displayValue } = await import('../packages/shared/dist/cli/adapters/layout/index.js');
+  assert.equal(displayValue(null), '-');
+  assert.equal(displayValue(undefined), '-');
+  assert.equal(displayValue(''), '-');
+  assert.equal(displayValue('ready'), 'ready');
+  assert.equal(displayValue({ ready: true }), '{"ready":true}');
+});

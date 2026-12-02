@@ -362,14 +362,18 @@ async function dispatch(
         skipAutomaticCleanup();
         const report = await deps.clean(deps.paths, true);
         const preserved = report?.preserved ?? [];
+        const wouldRemove = report?.wouldRemove ?? 0;
         const changes = preserved.map(({ path, reason }) => ({ action: '~', target: `${path}: ${reason}` }));
+        if (wouldRemove > 0) {
+          changes.push({ action: '-', target: `${wouldRemove} cleanup candidate${wouldRemove === 1 ? '' : 's'} (run brc clean to remove)` });
+        }
         return renderOutput(cliSuccess({
           command: 'clean', preview: true,
           scope: 'expired temporary files, logs, stale runtime records, old snapshots and old Traefik versions',
-          summary: { remove: report?.wouldRemove ?? 0, '~': changes.length },
+          summary: { remove: wouldRemove, '~': preserved.length },
           preserved,
           changes,
-          ...(changes.length === 0 ? { empty: 'preview: no cleanup changes.' } : {}),
+          ...(changes.length === 0 && wouldRemove === 0 ? { empty: 'preview: no cleanup changes.' } : {}),
         }, undefined, { kind: 'preview' }), parsed, deps);
       }
       skipAutomaticCleanup();
@@ -392,9 +396,10 @@ async function dispatch(
           'global brc package',
         ];
         const table = parsed.output === 'table';
+        const windowsReport = process.platform === 'win32';
         const changes = table
           ? [
-            { action: '+', target: 'uninstall report in the temporary directory' },
+            ...(windowsReport ? [{ action: '+', target: 'uninstall report in the temporary directory' }] : []),
             { action: '~', target: 'relay, traefik, agent services' },
             ...removals.map((target) => ({ action: '-', target })),
           ]
@@ -405,7 +410,7 @@ async function dispatch(
         return renderOutput(cliSuccess({
           command: 'uninstall', preview: true, changes,
           summary: table
-            ? { '+': 1, '~': 1, '-': removals.length, stop: 1, remove: removals.length }
+            ? { ...(windowsReport ? { '+': 1 } : {}), '~': 1, '-': removals.length, stop: 1, remove: removals.length }
             : { remove: removals.length, stop: 1 },
         }, undefined, { kind: 'preview' }), parsed, deps);
       }
