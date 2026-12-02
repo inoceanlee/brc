@@ -76,6 +76,16 @@ test('yaml and plain formats serialize only result data', () => {
   assert.equal(plainCapture.stdout.join(''), 'value: 1\n');
 });
 
+test('plain format expands nested records into one line each', () => {
+  const capture = captureStreams();
+  const data = { services: [
+    { name: 'relay', state: 'stopped', detail: 'No managed process record.' },
+    { name: 'agent', state: 'running', detail: 'Ready.' },
+  ] };
+  renderCliResult(cliSuccess(data), { format: 'plain' }, capture.streams);
+  assert.equal(capture.stdout.join(''), 'relay stopped No managed process record.\nagent running Ready.\n');
+});
+
 test('debug option shows the stack below the fix suggestion', () => {
   const capture = captureStreams();
   const stack = 'Error: test at handler';

@@ -19,15 +19,34 @@ export interface CliStreams {
   stderr(text: string): void;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function plainRecordLine(record: Record<string, unknown>): string {
+  return Object.values(record)
+    .filter((value) => value !== null && value !== undefined)
+    .map((value) => isPlainRecord(value) || Array.isArray(value) ? formatPlain(value).replace(/\n/g, ' ') : String(value))
+    .join(' ');
+}
+
+function plainLines(data: unknown): string[] {
+  if (data === undefined || data === null) return [];
+  if (typeof data !== 'object') return [String(data)];
+  if (Array.isArray(data)) {
+    return data.flatMap((item) => isPlainRecord(item) ? [plainRecordLine(item)] : plainLines(item));
+  }
+  return Object.entries(data).flatMap(([key, value]) => {
+    if (Array.isArray(value)) return plainLines(value);
+    if (isPlainRecord(value)) return [`${key}:`, ...plainLines(value).map((line) => `  ${line}`)];
+    return [`${key}: ${String(value)}`];
+  });
+}
+
 function formatPlain(data: unknown): string {
   if (data === undefined || data === null) return '';
   if (typeof data === 'string') return data;
-  if (typeof data !== 'object') return String(data);
-  if (Array.isArray(data)) return data.map(formatPlain).join('\n');
-  return Object.entries(data).map(([key, value]) => {
-    const rendered = typeof value === 'object' ? JSON.stringify(value) : String(value);
-    return key + ': ' + rendered;
-  }).join('\n');
+  return plainLines(data).join('\n');
 }
 
 function formatByShape(data: unknown, shape: Shape | undefined, options: CliRenderOptions): string {
