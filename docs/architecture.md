@@ -18,7 +18,7 @@ BRC 是单一 npm 包 `@inoceanlee/brc`，支持 Windows、macOS 和 Linux。CLI
              ^
              | 出站 WebSocket
              |
-   Agent (24 种本机工具)
+   Agent (27 种本机工具)
    管理端口仅限本机
 ```
 
@@ -63,7 +63,7 @@ Relay 使用 SQLite 保存管理员、OAuth 客户端、访问令牌和设备归
 
 ## 生命周期与清理
 
-启动顺序为 Relay、Traefik、Agent，停止反序。`LifecycleLock.runExclusive()` 是配置变更、启停和 Traefik 切换的唯一跨进程目录锁。进程身份由 Rust 查询器或 POSIX `/proc` / `ps` 核验；归属不明时拒绝干预。清理只回收 BRC 自有失效数据，保留活跃实例与用户配置。
+启动时先检查各服务状态，再并发启动需要启动的服务并检查健康状态。启动失败时，按已启动顺序反向回滚。停止时按服务列表相反的顺序逐个停止。`LifecycleLock.runExclusive()` 是配置变更、启停和 Traefik 切换的唯一跨进程目录锁。进程身份由 Rust 查询器或 POSIX `/proc` / `ps` 核验；归属不明时拒绝干预。清理只回收 BRC 自有失效数据，保留活跃实例与用户配置。
 
 ## Traefik 与发布
 
@@ -86,4 +86,4 @@ HTTP、MCP 和 WebSocket 共用单一 `PathPrefix` 路由。Traefik 二进制按
 - `DiagnosticQueryPort`、`RelayAuditPort`（`packages/shared/src/diagnostics/core/ports.ts`）：诊断查询与 Relay 审计端口，由 `SqliteDiagnosticsStore` 实现。
 ## 平台验证范围
 
-Windows x64 有完整单元测试、原生组件构建与端到端验证。Linux 与 macOS 由 CI 矩阵执行定向测试，资源采样的系统峰值可用性因平台而异；未在本机验证的平台结果不外推。
+Windows x64 有完整单元测试、原生组件构建与端到端验证。Linux 与 macOS 由 CI 矩阵运行完整单元测试。原生组件构建与端到端验证仅在 Windows x64 执行。资源采样的系统峰值可用性因平台而异，未在本机验证的平台结果不外推。
