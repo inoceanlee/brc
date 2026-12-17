@@ -207,7 +207,7 @@ function unknownFlag(name: CliCommandName, token: string, extra: readonly string
 
 const UNINSTALL_NOTE = [
   'pnpm remove -g @inoceanlee/brc removes only the package and keeps BRC data.',
-  'Run brc uninstall --yes to stop services and remove BRC data and the global package.',
+  'Run brc uninstall --confirm <data-root> to stop services and remove BRC data and the global package.',
 ];
 
 function docsUrl(): string {
