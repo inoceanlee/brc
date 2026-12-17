@@ -2,116 +2,96 @@
 
 English | [简体中文](README_zh.md)
 
-BRC helps you make full use of chat allowances across AI providers—such as ChatGPT's currently free tier, or Gemini's separate chat and coding quotas—to safely control your computer from a chat window. This brings agent capabilities close to a local harness directly into everyday conversations, including file management, terminal command execution, and system status monitoring.
+BRC lets you operate your computer directly from an AI chat window. Connect a chat client that supports remote MCP, then use it to manage files, run terminal commands, and check system status. For example, connect Gemini to BRC and ask it to organize a folder or run a command.
 
-Based on [shahidx0x/better-remote-commander](https://github.com/shahidx0x/better-remote-commander), rewritten and optimized with runtime auto-adaptation for Windows, Linux, and macOS.
+BRC derives from [shahidx0x/better-remote-commander](https://github.com/shahidx0x/better-remote-commander) and supports Windows, Linux, and macOS.
 
-## How It Works
+## What it does
 
-```text
-AI chat (remote MCP client)
-  |
-Public HTTPS endpoint (managed by you)
-  |
-Traefik (rate limit and concurrent-request limit)
-  |
-Relay (OAuth, device pairing, authorization)
-  |
-Agent (file and terminal tools on your computer)
-```
+- Read, write, search, and organize files and folders on your computer.
+- Run terminal commands and manage running processes.
+- Check system information and service status.
+- Authorize access through your chat client while you control the public entry point and local permissions.
 
-The Agent opens an outbound WebSocket connection to Relay. It does not need a public listening port.
+## How it works
 
-## Key Design
+BRC runs three services on your computer. Relay handles accounts, OAuth authorization, and device pairing. Traefik receives requests forwarded by the public entry point. Agent performs the local operations.
 
-- **One global package**: `@inoceanlee/brc` installs the CLI, Relay, Agent, Traefik configuration templates, and native utilities. `brc setup` downloads the verified Traefik executable.
-- **Manual lifecycle**: `brc start`, `brc stop`, and `brc status` manage the three services. BRC does not install an automatic system service.
-- **Separate security layers**: Traefik limits request rate and concurrent requests; Relay verifies OAuth clients, pairing, and tool access. The Agent performs approved operations with the permissions of its local user account.
-- **Centralized settings**: Edit `config/brc.yaml` or use `brc config`.
+You provide the public HTTPS entry point, such as Tailscale Funnel or Cloudflare Tunnel. The entry point forwards HTTPS and WebSocket traffic to `http://127.0.0.1:13001` on this computer. BRC does not create or manage public tunnels, and the Agent does not listen on a public port.
 
 ## Requirements
 
 - Windows 10/11 x64, Linux x64/arm64, or macOS x64/Apple Silicon.
-- Node.js 22.15.0 or newer and either pnpm or npm.
-- Network access to GitHub during `brc setup` to download and verify Traefik.
-- A public HTTPS endpoint for remote clients, configured separately from BRC.
+- Node.js 22.15.0 or newer, with pnpm or npm.
+- A public HTTPS entry point that you control.
+- Network access to GitHub during setup to download Traefik and check its checksum.
 
-**Public access is user-managed.** The HTTPS endpoint terminates TLS and forwards HTTP and WebSocket traffic to Traefik at `http://127.0.0.1:13001` (default). Tailscale Funnel or Cloudflare Tunnel can provide this entry point. BRC does not start or manage these tunnels.
+## Quick Start
 
-## Installation and Quick Start
+### Install BRC
 
-Open PowerShell on Windows, or a terminal with Bash/zsh on Linux or macOS. The commands below work in each shell.
-
-**1. Install the package globally** (choose one package manager):
-
-pnpm:
+Install the package globally with pnpm:
 
 ```sh
 pnpm add -g @inoceanlee/brc
 ```
 
-npm:
+Or use npm:
 
 ```sh
 npm install -g @inoceanlee/brc
 ```
 
-**2. Initialize BRC:**
+### Initialize
 
 ```sh
 brc setup
 ```
 
-Choose an administrator name (default: `admin`) and a password of at least 8 characters. Setup writes the local configuration and downloads Traefik.
+Choose an administrator name (default: `admin`) and a password of at least 8 characters. Setup creates the local configuration and downloads Traefik.
 
-**3. Configure your HTTPS entry point:**
+### Configure the public URL
 
-Set up the public HTTPS forwarding separately, then tell BRC its address:
+Prepare your public entry point, then tell BRC its address:
 
 ```sh
 brc config set services.publicUrl https://your-domain.example
 ```
 
-Provide the HTTPS origin only; do not append `/mcp`.
+Provide the HTTPS origin only. Do not append `/mcp`.
 
-**4. Start BRC and pair the device:**
+### Start and pair the device
 
 ```sh
 brc start
-brc status
-brc logs agent
 ```
 
-On first start, read the device verification URL and pairing code from the Agent log. Open the URL, approve the pairing, and confirm the Agent is online with `brc status`.
+On first start, the terminal shows the device verification page and pairing code. Open the page, approve the pairing, then run `brc status` to check the Agent is online.
 
-**5. Connect your AI chat client:**
+### Connect your AI chat client
 
-In an AI chat client that supports remote MCP servers, add `https://your-domain.example/mcp`. Complete the client's OAuth authorization when prompted. The public entry point must support both HTTPS and WebSocket traffic.
+Add the remote MCP server `https://your-domain.example/mcp` in your chat client, then complete OAuth authorization when prompted.
 
 ## Common Commands
 
-| Command                            | Purpose                                        |
-| ---------------------------------- | ---------------------------------------------- |
-| `brc help`                         | Show help and all commands                     |
-| `brc start`                        | Start Relay, Traefik, and Agent in sequence    |
-| `brc stop`                         | Stop all managed services                      |
-| `brc restart`                      | Restart all managed services                   |
-| `brc status`                       | Check service health and running status        |
-| `brc status --json`                | Print service status as JSON                   |
-| `brc logs [relay\|agent\|traefik\|cli]` | View service or CLI logs                  |
-| `brc diagnose startup`             | Show the latest startup stage timings          |
-| `brc diagnose functions`           | Show own-function call counts and durations    |
-| `brc diagnose resources`           | Show per-process CPU, memory, and peaks        |
-| `brc config show`                  | View effective configuration                   |
-| `brc config get <key>`             | Read a specific configuration setting          |
-| `brc config set <key> <value>`     | Update a setting and save atomically           |
-| `brc config apply`                 | Apply manually edited YAML configuration       |
-| `brc config path`                  | Display configuration file path                |
-| `brc update traefik`               | Check and update Traefik binary                |
-| `brc clean`                        | Clean temporary runtime data and invalid locks |
-| `brc uninstall`                    | Remove services, data, and package             |
+| Command | Purpose |
+| --- | --- |
+| `brc help` | Show all commands and help |
+| `brc start` | Start the services |
+| `brc stop` | Stop the services |
+| `brc restart` | Restart the services |
+| `brc status` | Show service status |
+| `brc logs [relay\|agent\|traefik\|cli]` | Show component logs |
+| `brc config show` | Show the current configuration |
+| `brc config set <key> <value>` | Change and save a setting |
+| `brc config path` | Show the configuration file path |
+| `brc update traefik` | Check for and install a Traefik update |
+| `brc clean` | Delete expired temporary files, logs, and old data |
+| `brc uninstall --confirm <data-root>` | Stop services, delete BRC data, and uninstall the package |
 
-Update BRC to the latest version:
+Run `brc help` to see other commands such as `brc version`, `brc completion`, and `brc diagnose`.
+
+## Update BRC
 
 ```sh
 pnpm up -g @inoceanlee/brc --latest
@@ -119,27 +99,26 @@ pnpm up -g @inoceanlee/brc --latest
 npm update -g @inoceanlee/brc
 ```
 
-## Configuration and Data Storage
+## Configuration and Data
 
-BRC keeps its configuration and private data in platform-specific locations:
+BRC stores configuration and data in these locations by default:
+
 - Windows: `%LOCALAPPDATA%\BRC\`
 - Linux: `$XDG_DATA_HOME/brc` or `~/.local/share/brc`
 - macOS: `~/Library/Application Support/brc`
 
-Set `BRC_DATA_ROOT` to override the data root, or run `brc config path` to find the configuration file.
-
-Logs live in `logs/` and diagnostic snapshots in `diagnostics/`; both follow configured retention and capacity limits. `brc start --timing` prints stage timings to stderr, and `brc diagnose ... --json` emits stable JSON for scripts. Async function durations include awaiting, and every resource peak states whether it came from the system counter or from sampling.
+Set `BRC_DATA_ROOT` to use another data root. The configuration file is `config/brc.yaml` under the data root, and `brc config path` prints its exact path. Service logs live in `logs/`, and diagnostic data lives in `data/brc-diagnostics.sqlite`. Logs and diagnostic data expire after 7 days by default, and logs have a 50 MiB total limit. BRC deletes expired data automatically.
 
 ## Troubleshooting
 
-- **Device awaiting pairing:** Run `brc logs agent` to get the current verification URL and code. Approve it in your browser, then run `brc status`.
-- **MCP client cannot connect:** Verify all services with `brc status`. Check that your HTTPS entry point forwards to `http://127.0.0.1:13001` and supports WebSocket connections. Use the exact `https://your-domain.example/mcp` URL.
-- **HTTP 401 from `/mcp`:** An unauthenticated request is expected to receive 401. Authorize the MCP client through the supported OAuth flow; do not disable Relay authentication.
-- **Services fail to start:** Inspect `brc logs relay`, `brc logs traefik`, and `brc logs agent`. See [SECURITY.md](SECURITY.md) for trust boundaries.
+- **Agent awaits pairing:** Run `brc start` to show the verification page and pairing code again. Approve the pairing, then run `brc status` to check the Agent is online.
+- **Chat client cannot connect:** Run `brc status` to check the services, then check that your public entry point forwards to `http://127.0.0.1:13001` and supports WebSocket. The MCP URL must be `https://your-domain.example/mcp`.
+- **`/mcp` returns HTTP 401:** An unauthenticated request receives 401 as expected. Complete OAuth authorization in your chat client. Do not disable Relay authentication.
+- **Services fail to start:** Check `brc logs relay`, `brc logs traefik`, and `brc logs agent`. See [SECURITY.md](SECURITY.md) for trust boundaries.
 
-## Uninstallation
+## Uninstall
 
-**Keep configuration and private data:** Stop the services, then remove the package using the same package manager used for installation.
+**Keep configuration and data:** Stop the services, then uninstall the package with the package manager used for installation.
 
 pnpm:
 
@@ -155,14 +134,14 @@ brc stop
 npm uninstall -g @inoceanlee/brc
 ```
 
-**Remove BRC completely:** This stops its services and permanently deletes its private data, including the Relay database, device credentials, configuration, and logs. It then removes the global package using the detected installation manager.
+**Delete BRC completely:** This stops the services and permanently deletes the configuration, databases, logs, diagnostic data, and temporary files under the data root. It then deletes the global package. Run `brc uninstall --preview` first to see what will be deleted.
 
 ```sh
-brc uninstall
+brc uninstall --confirm <data-root>
 ```
 
-On Windows, package removal starts after the command exits. Check the removal report path printed by BRC if removal fails. If the CLI remains installed, use `pnpm remove -g @inoceanlee/brc` or `npm uninstall -g @inoceanlee/brc`, matching your installation method. If the installation manager cannot be identified, BRC stops before deleting any data.
+Set `<data-root>` to the data root listed above, or to the path in `BRC_DATA_ROOT`. On Windows, the package uninstall completes after the BRC command exits. If the uninstall fails, check the report path printed by BRC or uninstall the package with the package manager you used to install it. If BRC cannot identify the installation manager, it stops before deleting any data.
 
 ## License and Security
 
-See [SECURITY.md](SECURITY.md) for security guidelines, [LICENSE](LICENSE) for the open-source license, and [NOTICE](NOTICE) for third-party attributions.
+See [SECURITY.md](SECURITY.md) for security guidelines, [LICENSE](LICENSE) for the open-source license, [NOTICE](NOTICE) for third-party attributions, and [docs/architecture.md](docs/architecture.md) for the technical architecture.
